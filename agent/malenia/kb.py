@@ -383,6 +383,105 @@ class KnowledgeVault:
             })
         return claims
 
+    def knowledge_map(self, project_id: str | None = None, source_prefix: str | None = None,
+                     limit: int = 200) -> dict:
+        """Build a read-only, evidence-backed graph from indexed sources and saved claims."""
+        limit = max(1, min(int(limit), 200))
+        prefix = str(source_prefix or "").strip().strip("/")
+        claims = self.list_claims(project_id=project_id, limit=limit)
+        if prefix:
+            claims = [claim for claim in claims
+                      if claim["source_id"] == prefix or claim["source_id"].startswith(prefix + "/")]
+        with self.store._session() as db:
+            if prefix:
+                docs = db.execute(
+                    "SELECT path,title FROM kb_docs WHERE path=? OR path LIKE ? ORDER BY path LIMIT ?",
+                    (prefix, prefix + "/%", limit)
+                ).fetchall()
+            else:
+                docs = db.execute("SELECT path,title FROM kb_docs ORDER BY path LIMIT ?", (limit,)).fetchall()
+        sources = [{"id": "source:" + row["path"], "path": row["path"], "title": row["title"]}
+                   for row in docs]
+        source_paths = {item["path"] for item in sources}
+        claim_nodes = []
+        edges = []
+        by_subject = {}
+        for claim in claims:
+            node_id = "claim:" + claim["claim_id"]
+            claim_nodes.append({
+                "id": node_id, "claim_id": claim["claim_id"], "subject_key": claim["subject_key"],
+                "predicate": claim["predicate"], "value": claim["value"], "scope": claim["scope"],
+                "source_id": claim["source_id"], "source_heading": claim["source_heading"],
+                "authority": claim["authority"], "valid_from": claim["valid_from"],
+                "valid_until": claim["valid_until"],
+            })
+            if claim["source_id"] in source_paths:
+                edges.append({"from": node_id, "to": "source:" + claim["source_id"],
+                              "relation": "SUPPORTED_BY", "evidence": claim["evidence"][:500]})
+            key = (claim["subject_key"], claim["scope"].get("project_id", ""))
+            by_subject.setdefault(key, []).append(node_id)
+        # Shared subject is a navigational grouping, not a claim that values agree.
+        for (subject, _scope), node_ids in by_subject.items():
+            for index, left in enumerate(node_ids):
+                for right in node_ids[index + 1:]:
+                    if len(edges) >= 500:
+                        break
+                    edges.append({"from": left, "to": right, "relation": "SAME_SUBJECT",
+                                  "subject_key": subject})
+        cases = self.list_conflict_cases(limit=200)
+        if project_id:
+            cases = [case for case in cases if case.get("scope", {}).get("project_id") == project_id]
+        if prefix:
+            cases = [case for case in cases if all(
+                str(claim.get("source_id") or "").startswith(prefix + "/") or
+                str(claim.get("source_id") or "") == prefix
+                for claim in case.get("claims", [])
+            )]
+        known_claim_ids = {claim["claim_id"] for claim in claims}
+        for case in cases:
+            case_claims = case.get("claims", [])
+            if len(case_claims) >= 2:
+                left = str(case_claims[0].get("claim_id") or "")
+                right = str(case_claims[1].get("claim_id") or "")
+                if left in known_claim_ids and right in known_claim_ids:
+                    edges.append({"from": "claim:" + left, "to": "claim:" + right,
+                                  "relation": "CONFLICTS_WITH", "conflict_id": case["conflict_id"],
+                                  "resolution": case["resolution"]})
+        claimed_sources = {claim["source_id"] for claim in claims}
+        unmapped_sources = [item for item in sources if item["path"] not in claimed_sources]
+        orphan_claims = [claim["claim_id"] for claim in claims if claim["source_id"] not in source_paths]
+        incomplete_claims = []
+        for claim in claims:
+            missing = []
+            if not claim["conditions"]:
+                missing.append("conditions")
+            if not claim["valid_from"] and not claim["valid_until"]:
+                missing.append("validity_period")
+            if claim["authority"] in ("", "unknown"):
+                missing.append("authority")
+            if missing:
+                incomplete_claims.append({"claim_id": claim["claim_id"], "missing": missing})
+        return {
+            "read_only": True,
+            "scope": {"project_id": project_id, "source_prefix": prefix or None},
+            "nodes": {"sources": sources, "claims": claim_nodes},
+            "edges": edges,
+            "gaps": {
+                "unmapped_sources": unmapped_sources[:100],
+                "orphan_claims": orphan_claims[:100],
+                "incomplete_claims": incomplete_claims[:100],
+                "unresolved_conflicts": [case["conflict_id"] for case in cases
+                                         if case["resolution"] == "UNRESOLVED"][:100],
+            },
+            "summary": {
+                "sources": len(sources), "claims": len(claim_nodes), "edges": len(edges),
+                "unmapped_sources": len(unmapped_sources), "orphan_claims": len(orphan_claims),
+                "incomplete_claims": len(incomplete_claims),
+                "unresolved_conflicts": sum(case["resolution"] == "UNRESOLVED" for case in cases),
+            },
+            "note": "Связи SAME_SUBJECT означают только общий ключ объекта; они не подтверждают совпадение значений.",
+        }
+
     def _save_conflict_case(self, case: dict, fingerprint: str) -> None:
         now = _now()
         scope_json = json.dumps(case["scope"], ensure_ascii=False, sort_keys=True)
