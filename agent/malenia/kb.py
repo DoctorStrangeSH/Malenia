@@ -209,7 +209,7 @@ class KnowledgeVault:
                     matched.append(f"{prefix}:{key}")
         start, end = claim.get("valid_from"), claim.get("valid_until")
         as_of = context.get("as_of")
-        iso_date = re.compile(r"^\\d{4}-\\d{2}-\\d{2}$")
+        iso_date = re.compile(r"^\d{4}-\d{2}-\d{2}$")
         if start and not iso_date.fullmatch(str(start)):
             missing.append("VALIDITY:invalid_valid_from")
         if end and not iso_date.fullmatch(str(end)):
