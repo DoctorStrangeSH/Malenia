@@ -147,6 +147,15 @@ class KnowledgeVault:
                     created_at TEXT NOT NULL,
                     UNIQUE(conflict_id, revision)
                 );
+                CREATE TABLE IF NOT EXISTS kb_conflict_decisions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    conflict_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    decision TEXT NOT NULL,
+                    note TEXT NOT NULL DEFAULT '',
+                    actor TEXT NOT NULL DEFAULT 'owner',
+                    created_at TEXT NOT NULL
+                );
             """)
 
     # ---- claim relations and conflict cases ----------------------------
@@ -313,6 +322,53 @@ class KnowledgeVault:
             "owner_decision_required": bool(row["owner_decision_required"]),
             "revision": row["revision"], "created_at": row["created_at"], "updated_at": row["updated_at"],
         } for row in rows]
+
+    def decide_conflict_case(self, conflict_id: str, decision: str, note: str = "", actor: str = "owner") -> dict:
+        """Record an explicit owner decision without rewriting source claims or choosing silently."""
+        allowed = {"ACCEPT_LEFT", "ACCEPT_RIGHT", "KEEP_BOTH", "MARK_NOT_COMPARABLE", "DEFER"}
+        conflict_id = str(conflict_id or "").strip()[:80]
+        decision = str(decision or "").strip().upper()
+        note = str(note or "").strip()[:1000]
+        actor = str(actor or "owner").strip()[:80] or "owner"
+        if not conflict_id or decision not in allowed:
+            raise KnowledgeBaseError("Укажите конфликт и допустимое решение")
+        now = _now()
+        with self.store._session() as db:
+            row = db.execute("SELECT * FROM kb_conflicts WHERE conflict_id = ?", (conflict_id,)).fetchone()
+            if row is None:
+                raise KnowledgeBaseError("Конфликт не найден")
+            next_revision = int(row["revision"]) + 1
+            snapshot = {key: row[key] for key in row.keys()}
+            db.execute(
+                "INSERT OR IGNORE INTO kb_conflict_history(conflict_id, revision, snapshot_json, created_at) VALUES (?,?,?,?)",
+                (conflict_id, row["revision"], json.dumps(snapshot, ensure_ascii=False), now),
+            )
+            db.execute(
+                """UPDATE kb_conflicts SET resolution=?, owner_decision_required=?, revision=?, updated_at=?
+                   WHERE conflict_id=?""",
+                (decision, 1 if decision == "DEFER" else 0, next_revision, now, conflict_id),
+            )
+            db.execute(
+                """INSERT INTO kb_conflict_decisions(conflict_id, revision, decision, note, actor, created_at)
+                   VALUES (?,?,?,?,?,?)""",
+                (conflict_id, next_revision, decision, note, actor, now),
+            )
+            updated = db.execute("SELECT * FROM kb_conflicts WHERE conflict_id=?", (conflict_id,)).fetchone()
+        return {
+            "conflict_id": conflict_id, "resolution": updated["resolution"],
+            "owner_decision_required": bool(updated["owner_decision_required"]),
+            "revision": updated["revision"], "decision": decision, "note": note, "actor": actor,
+        }
+
+    def conflict_decision_history(self, conflict_id: str, limit: int = 50) -> list[dict]:
+        limit = max(1, min(int(limit), 200))
+        with self.store._session() as db:
+            rows = db.execute(
+                """SELECT revision, decision, note, actor, created_at FROM kb_conflict_decisions
+                   WHERE conflict_id=? ORDER BY revision DESC LIMIT ?""",
+                (str(conflict_id or "")[:80], limit),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     # ---- configuration --------------------------------------------------
     def config(self) -> dict:
