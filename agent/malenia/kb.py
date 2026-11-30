@@ -430,13 +430,26 @@ class KnowledgeVault:
         return claims
 
     def prepare_synthesis(self, query: str, project_id: str | None = None,
-                          source_prefix: str | None = None, limit: int = 8) -> dict:
+                          source_prefix: str | None = None, limit: int = 8,
+                          context: dict | None = None) -> dict:
         """Prepare a read-only, source-traceable synthesis packet; never generate or save conclusions."""
         query = str(query or "").strip()
         if not query:
             raise KnowledgeBaseError("Укажите вопрос или тему для синтеза")
         limit = max(1, min(int(limit), 12))
         prefix = str(source_prefix or "").strip().strip("/")
+        # Context is supplied by the agent from the current request/conversation.
+        # Keep it bounded and scalar-only; the active project always overrides model input.
+        raw_context = context if isinstance(context, dict) else {}
+        context_used = {}
+        for key, value in list(raw_context.items())[:24]:
+            key = str(key).strip()[:80]
+            if not key or key == "project_id" or value is None:
+                continue
+            if isinstance(value, (str, int, float, bool)):
+                context_used[key] = str(value)[:200] if isinstance(value, str) else value
+        if project_id:
+            context_used["project_id"] = project_id
         found = self.search(query, limit=limit, scope=(prefix + "/") if prefix else None)
         project_claims = self.list_claims(project_id=project_id, limit=500)
         if prefix:
@@ -474,7 +487,7 @@ class KnowledgeVault:
                 "epistemic_status": "SOURCE_BACKED_CLAIM_NOT_INDEPENDENTLY_VERIFIED",
                 "missing_context": missing,
                 "applicability_assessment": self.assess_claim_applicability(
-                    claim, {"project_id": project_id} if project_id else {}),
+                    claim, context_used),
             })
         cases = self.list_conflict_cases(limit=200)
         if project_id:
@@ -508,6 +521,7 @@ class KnowledgeVault:
             "read_only": True,
             "query": query,
             "scope": {"project_id": project_id, "source_prefix": prefix or None},
+            "context_used": context_used,
             "documents": documents,
             "claims": claim_items,
             "relations": relations,
