@@ -403,6 +403,11 @@ class KnowledgeVault:
         sources = [{"id": "source:" + row["path"], "path": row["path"], "title": row["title"]}
                    for row in docs]
         source_paths = {item["path"] for item in sources}
+        if project_id:
+            # A project view must not reveal unrelated indexed document names.
+            allowed_paths = {claim["source_id"] for claim in claims}
+            sources = [item for item in sources if item["path"] in allowed_paths]
+            source_paths = {item["path"] for item in sources}
         claim_nodes = []
         edges = []
         by_subject = {}
