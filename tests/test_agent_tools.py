@@ -7,7 +7,6 @@ import zipfile
 from pathlib import Path
 
 from malenia.agent_tools import ToolBox, ToolError, calculate, spreadsheet_id
-from malenia.kb import KnowledgeBaseError
 from malenia.assistant import Assistant
 from malenia.attachments import AttachmentError, docx_text, extract_text, pdf_text, prepare, xlsx_text
 from malenia.providers import ChatResult, ModelRouter
