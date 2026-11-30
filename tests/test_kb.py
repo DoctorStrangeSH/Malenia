@@ -211,6 +211,39 @@ class KnowledgeVaultTests(unittest.TestCase):
         with self.assertRaises(KnowledgeBaseError):
             vault.prepare_synthesis("")
 
+    def test_claim_applicability_requires_explicit_context(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        claim = {
+            "scope": {"project_id": "north", "system": "planner", "version": "2.0"},
+            "conditions": {"region": "DE", "channel": "web"},
+            "valid_from": "2026-01-01", "valid_until": "2026-12-31",
+        }
+        missing = vault.assess_claim_applicability(claim, {"project_id": "north"})
+        self.assertEqual(missing["status"], "INSUFFICIENT_CONTEXT")
+        self.assertIn("CONDITION:region", missing["missing"])
+        mismatch = vault.assess_claim_applicability(
+            claim, {"project_id": "north", "system": "planner", "version": "2.0",
+                    "region": "US", "channel": "web", "as_of": "2026-06-01"})
+        self.assertEqual(mismatch["status"], "NOT_APPLICABLE")
+        matched = vault.assess_claim_applicability(
+            claim, {"project_id": "north", "system": "planner", "version": "2.0",
+                    "region": "DE", "channel": "web", "as_of": "2026-06-01"})
+        self.assertEqual(matched["status"], "APPLICABLE_IN_PROVIDED_CONTEXT")
+        expired = vault.assess_claim_applicability(
+            claim, {"project_id": "north", "system": "planner", "version": "2.0",
+                    "region": "DE", "channel": "web", "as_of": "2027-01-01"})
+        self.assertEqual(expired["status"], "NOT_APPLICABLE")
+
+    def test_claim_relation_distinguishes_conditional_variants(self):
+        base = {"claim_id": "a", "subject_key": "inventory.lookup", "predicate": "method",
+                "value": "digits", "scope": {"project_id": "north"},
+                "conditions": {"channel": "web"}}
+        variant = {**base, "claim_id": "b", "value": "full_text",
+                   "conditions": {"channel": "store"}}
+        relation = KnowledgeVault.classify_claim_relation(base, variant)
+        self.assertEqual(relation["relation"], "CONDITIONAL_VARIANTS")
+        self.assertIn("EXPLICIT_CONDITION_VALUES_DIFFER", relation["reason_codes"])
+
     def test_crer_classifies_relations_without_guessing_winners(self):
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         base = {"claim_id": "a", "source_id": "spec-A", "subject_key": "group.max_members",
