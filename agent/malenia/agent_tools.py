@@ -412,8 +412,12 @@ class ToolBox:
             raise ToolError("База знаний не подключена")
         from .kb import KnowledgeBaseError
         try:
+            source_path = str(args.get("source_path") or "")
+            project_scope = str(args.get("_project_scope") or "").strip().strip("/")
+            if project_scope and not source_path.startswith(project_scope + "/"):
+                raise ToolError("Источник находится за пределами базы знаний текущего проекта")
             return self.vault.save_claims(
-                str(args.get("source_path") or ""),
+                source_path,
                 args.get("claims") if isinstance(args.get("claims"), list) else [],
                 project_id=str(args.get("_project_id") or "") or None,
             )
@@ -634,9 +638,13 @@ class ToolBox:
         if name == "save_knowledge_claims" and conversation_id:
             try:
                 with self.store._session() as db:
-                    project = db.execute("SELECT project_id FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+                    project = db.execute(
+                        "SELECT p.id AS project_id, p.kb_scope FROM conversations c "
+                        "LEFT JOIN projects p ON p.id=c.project_id WHERE c.id=?", (conversation_id,)
+                    ).fetchone()
                 if project and project["project_id"]:
                     args["_project_id"] = project["project_id"]
+                    args["_project_scope"] = str(project["kb_scope"] or "").strip().strip("/")
             except sqlite3.OperationalError:
                 pass
         if name == "decide_knowledge_conflict" and conversation_id:
