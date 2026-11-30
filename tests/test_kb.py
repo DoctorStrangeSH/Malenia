@@ -146,7 +146,7 @@ class KnowledgeVaultTests(unittest.TestCase):
         blocked_search = tools.run("search_knowledge_base", {"query": "маяк"}, "c-north")
         self.assertEqual(blocked_search["status"], "done")
         self.assertEqual(blocked_search["result"]["results"], [])
-        self.assertTrue(all(item.startswith("Наименования") is False for item in blocked_search["result"]["documents"]))
+        self.assertTrue(all("North/" in item for item in blocked_search["result"]["documents"]))
 
         global_search = tools.run("search_knowledge_base", {"query": "маяк"}, "c-global")
         global_paths = [item["path"] for item in global_search["result"]["results"]]
