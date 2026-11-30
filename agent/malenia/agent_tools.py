@@ -252,6 +252,21 @@ class ToolBox:
                  _schema({"path": {**text, "description": "Путь документа из результатов поиска или часть названия"},
                           "section": {**text, "description": "Необязательно: часть заголовка раздела"}}, ["path"]),
                  "safe", self._kb_document)
+        claim_item = {"type": "object", "properties": {
+            "source_heading": text, "evidence": text, "subject_key": text, "predicate": text,
+            "value": {}, "conditions": {"type": ["object", "string", "null"]},
+            "scope": {"type": "object"}, "valid_from": text, "valid_until": text, "authority": text
+        }, "required": ["source_heading", "evidence", "subject_key", "predicate", "value"]}
+        self.add("save_knowledge_claims",
+                 "Сохранить извлечённые из документа структурированные утверждения. Каждое утверждение обязано содержать точную цитату evidence из указанного документа и заголовок раздела. Используй после чтения документа; не додумывай отсутствующие факты. Изменение требует подтверждения пользователя.",
+                 _schema({"source_path": text, "claims": {"type": "array", "items": claim_item,
+                          "minItems": 1, "maxItems": 100}}, ["source_path", "claims"]), "confirm",
+                 self._kb_save_claims,
+                 lambda a: f"Сохранить {len(a.get('claims') or [])} утверждений из {a.get('source_path', '')}")
+        self.add("list_knowledge_claims",
+                 "Показать структурированные утверждения, ранее извлечённые из базы знаний. Используй для анализа знаний и проверки связей.",
+                 _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 100}}, []), "safe",
+                 self._kb_list_claims)
         self.add("list_knowledge_conflicts",
                  "Показать сохранённые противоречия между утверждениями базы знаний. Используй, когда источники расходятся; не выбирай победителя автоматически.",
                  _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 50}}, []), "safe",
@@ -391,6 +406,34 @@ class ToolBox:
             return {"results": [], "note": "По этим словам ничего не найдено. Вот все документы базы — открой подходящий "
                                            "через read_knowledge_document по пути:", "documents": documents}
         return {"results": [{"path": f["path"], "section": f["heading"], "text": f["content"][:1500]} for f in found]}
+
+    def _kb_save_claims(self, args: dict) -> dict:
+        if self.vault is None:
+            raise ToolError("База знаний не подключена")
+        from .kb import KnowledgeBaseError
+        try:
+            return self.vault.save_claims(
+                str(args.get("source_path") or ""),
+                args.get("claims") if isinstance(args.get("claims"), list) else [],
+                project_id=str(args.get("_project_id") or "") or None,
+            )
+        except KnowledgeBaseError as error:
+            raise ToolError(str(error)) from None
+
+    def _kb_list_claims(self, args: dict, conversation_id: str = "") -> dict:
+        if self.vault is None:
+            raise ToolError("База знаний не подключена")
+        project_id = None
+        if conversation_id:
+            try:
+                with self.store._session() as db:
+                    row = db.execute("SELECT p.id FROM conversations c LEFT JOIN projects p ON p.id=c.project_id WHERE c.id=?",
+                                     (conversation_id,)).fetchone()
+                project_id = row["id"] if row else None
+            except sqlite3.OperationalError:
+                pass
+        claims = self.vault.list_claims(project_id=project_id, limit=max(1, min(int(args.get("limit") or 30), 100)))
+        return {"count": len(claims), "claims": claims}
 
     def _kb_conflicts(self, args: dict, conversation_id: str = "") -> dict:
         if self.vault is None:
@@ -581,11 +624,21 @@ class ToolBox:
                     result = self._kb_document(args, conversation_id)
                 elif name == "list_knowledge_conflicts":
                     result = self._kb_conflicts(args, conversation_id)
+                elif name == "list_knowledge_claims":
+                    result = self._kb_list_claims(args, conversation_id)
                 else:
                     result = tool["handler"](args)
                 return {"status": "done", "result": result}
             except Exception as error:  # surfaced to the model, never crashes the chat
                 return {"status": "error", "error": str(getattr(error, "code", "") or error)[:300]}
+        if name == "save_knowledge_claims" and conversation_id:
+            try:
+                with self.store._session() as db:
+                    project = db.execute("SELECT project_id FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+                if project and project["project_id"]:
+                    args["_project_id"] = project["project_id"]
+            except sqlite3.OperationalError:
+                pass
         if name == "decide_knowledge_conflict" and conversation_id:
             try:
                 with self.store._session() as db:
