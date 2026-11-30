@@ -14,6 +14,7 @@ import math
 import operator
 import os
 import re
+import sqlite3
 import uuid
 from pathlib import Path
 from typing import Any, Callable
@@ -334,7 +335,34 @@ class ToolBox:
             page["elements"] = "\n".join(lines[:120])
         return page
 
-    def _kb_search(self, args: dict) -> dict:
+    def _conversation_kb_scope(self, conversation_id: str) -> str | None:
+        """Resolve the active conversation's project knowledge boundary.
+
+        Empty scope intentionally preserves the existing global-search behavior.
+        A configured scope is normalized as a directory prefix to avoid matching
+        similarly named sibling folders (for example, North and Northwest).
+        """
+        if not conversation_id:
+            return None
+        try:
+            with self.store._session() as db:
+                row = db.execute(
+                    """SELECT p.kb_scope
+                       FROM conversations c
+                       LEFT JOIN projects p ON p.id = c.project_id
+                       WHERE c.id = ?""",
+                    (conversation_id,),
+                ).fetchone()
+        except sqlite3.OperationalError:
+            # ToolBox is also used in isolated/legacy contexts where the
+            # Assistant-owned conversation schema may not have been created.
+            return None
+        if row is None:
+            return None
+        scope = str(row["kb_scope"] or "").strip().strip("/")
+        return f"{scope}/" if scope else None
+
+    def _kb_search(self, args: dict, conversation_id: str = "") -> dict:
         if self.vault is None:
             raise ToolError("База знаний не подключена")
         info = self.vault.describe()
@@ -342,9 +370,13 @@ class ToolBox:
             raise ToolError("База знаний пуста: пользователь ещё не подключил её или не синхронизировал. Скажи ему прямо: "
                             "«Подключите базу знаний: Память → База знаний → репозиторий и токен → Сохранить и синхронизировать». "
                             "Не делай вид, что инструкции нет.")
-        found = self.vault.search(str(args.get("query") or "")[:500], 6)
+        scope = self._conversation_kb_scope(conversation_id)
+        found = self.vault.search(str(args.get("query") or "")[:500], 6, scope=scope)
         if not found:
-            documents = [f"{item['title']} — {item['path']}" for item in info.get("items", [])[:60]]
+            items = info.get("items", [])
+            if scope:
+                items = [item for item in items if item["path"].startswith(scope)]
+            documents = [f"{item['title']} — {item['path']}" for item in items[:60]]
             return {"results": [], "note": "По этим словам ничего не найдено. Вот все документы базы — открой подходящий "
                                            "через read_knowledge_document по пути:", "documents": documents}
         return {"results": [{"path": f["path"], "section": f["heading"], "text": f["content"][:1500]} for f in found]}
@@ -360,14 +392,18 @@ class ToolBox:
         except KnowledgeBaseError as error:
             raise ToolError(str(error)) from None
 
-    def _kb_document(self, args: dict) -> dict:
+    def _kb_document(self, args: dict, conversation_id: str = "") -> dict:
         if self.vault is None:
             raise ToolError("База знаний не подключена")
         from .kb import KnowledgeBaseError
         try:
-            return self.vault.document(str(args.get("path") or "")[:300], (args.get("section") or None))
+            document = self.vault.document(str(args.get("path") or "")[:300], (args.get("section") or None))
         except KnowledgeBaseError as error:
             raise ToolError(str(error)) from None
+        scope = self._conversation_kb_scope(conversation_id)
+        if scope and not document["path"].startswith(scope):
+            raise ToolError("Документ находится за пределами базы знаний текущего проекта")
+        return document
 
     def _shop_search(self, args: dict) -> dict:
         if self.web is None:
@@ -491,7 +527,13 @@ class ToolBox:
             args = {}
         if tool["risk"] == "safe":
             try:
-                return {"status": "done", "result": tool["handler"](args)}
+                if name == "search_knowledge_base":
+                    result = self._kb_search(args, conversation_id)
+                elif name == "read_knowledge_document":
+                    result = self._kb_document(args, conversation_id)
+                else:
+                    result = tool["handler"](args)
+                return {"status": "done", "result": result}
             except Exception as error:  # surfaced to the model, never crashes the chat
                 return {"status": "error", "error": str(getattr(error, "code", "") or error)[:300]}
         action = {"id": str(uuid.uuid4()), "conversation_id": conversation_id, "message_id": None,

@@ -81,20 +81,76 @@ class KnowledgeVaultTests(unittest.TestCase):
         south = self.folder / "South"
         north.mkdir()
         south.mkdir()
-        (north / "RULE.md").write_text("# Север\\nОбщее слово: только Север использует правило.", "utf-8")
-        (south / "RULE.md").write_text("# Маяк\\nОбщее слово: только Маяк использует правило.", "utf-8")
+        (north / "RULE.md").write_text("# Север\nОбщее слово: только Север использует правило.", "utf-8")
+        (south / "RULE.md").write_text("# Маяк\nОбщее слово: только Маяк использует правило.", "utf-8")
 
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         vault.configure({"folder": str(self.folder)})
         vault.sync()
 
-        scoped = vault.context_for("общее слово правило", scope="North/")
+        scoped = vault.context_for("север", scope="North/")
         self.assertTrue(scoped)
         self.assertTrue(all(item["path"].startswith("North/") for item in scoped))
         self.assertNotIn("South/RULE.md", [item["path"] for item in scoped])
 
-        unscoped = vault.context_for("общее слово правило")
+        unscoped = vault.context_for("маяк")
         self.assertTrue(any(item["path"].startswith("South/") for item in unscoped))
+        self.assertEqual(vault.context_for("маяк", scope="North/"), [])
+
+    def test_knowledge_tools_respect_conversation_project_scope(self):
+        north = self.folder / "North"
+        south = self.folder / "South"
+        north.mkdir()
+        south.mkdir()
+        (north / "RULE.md").write_text("# Север\nОбщее слово: правило только для Севера.", "utf-8")
+        (south / "RULE.md").write_text("# Маяк\nОбщее слово: правило только для Маяка.", "utf-8")
+
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.configure({"folder": str(self.folder)})
+        vault.sync()
+
+        with self.store._session() as db:
+            db.executescript("""
+                CREATE TABLE projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                    instructions TEXT NOT NULL DEFAULT '', kb_scope TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE conversations (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, project_id TEXT
+                );
+            """)
+            db.execute("INSERT INTO projects VALUES (?,?,?,?,?,?)",
+                       ("p-north", "Север", "", "North", "now", "now"))
+            db.execute("INSERT INTO conversations VALUES (?,?,?,?,?)",
+                       ("c-north", "Чат Севера", "now", "now", "p-north"))
+            db.execute("INSERT INTO conversations VALUES (?,?,?,?,?)",
+                       ("c-global", "Общий чат", "now", "now", None))
+
+        tools = ToolBox(self.store, self.settings, vault=vault)
+        scoped = tools.run("search_knowledge_base", {"query": "север"}, "c-north")
+        self.assertEqual(scoped["status"], "done")
+        paths = [item["path"] for item in scoped["result"]["results"]]
+        self.assertTrue(paths)
+        self.assertTrue(all(path.startswith("North/") for path in paths))
+
+        blocked = tools.run("read_knowledge_document", {"path": "South/RULE.md"}, "c-north")
+        self.assertEqual(blocked["status"], "error")
+        self.assertIn("за пределами", blocked["error"])
+
+        allowed = tools.run("read_knowledge_document", {"path": "North/RULE.md"}, "c-north")
+        self.assertEqual(allowed["status"], "done")
+        self.assertIn("Севера", allowed["result"]["content"])
+
+        blocked_search = tools.run("search_knowledge_base", {"query": "маяк"}, "c-north")
+        self.assertEqual(blocked_search["status"], "done")
+        self.assertEqual(blocked_search["result"]["results"], [])
+        self.assertTrue(all("North/" in item for item in blocked_search["result"]["documents"]))
+
+        global_search = tools.run("search_knowledge_base", {"query": "маяк"}, "c-global")
+        global_paths = [item["path"] for item in global_search["result"]["results"]]
+        self.assertIn("South/RULE.md", global_paths)
 
     def test_github_sync_uses_token_and_reads_markdown_only(self):
         buffer = io.BytesIO()
