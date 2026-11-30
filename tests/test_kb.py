@@ -286,6 +286,35 @@ class KnowledgeVaultTests(unittest.TestCase):
         with self.assertRaises(KnowledgeBaseError):
             vault.sync()
 
+    def test_claim_extraction_requires_exact_source_evidence_and_is_idempotent(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.configure({"folder": str(self.folder)})
+        vault.sync()
+        claim = {
+            "source_heading": "Наименования товаров › 5. Маршрут B — логистические заказы LO",
+            "evidence": "Ищи в логистике только цифры номера.",
+            "subject_key": "inventory.order_lookup",
+            "predicate": "lookup_method",
+            "value": "search_digits_in_logistics",
+            "scope": {"project_id": "p-north"},
+            "authority": "operational_instruction",
+        }
+        first = vault.save_claims("05-Инструкции/NAMING.md", [claim], project_id="p-north")
+        second = vault.save_claims("05-Инструкции/NAMING.md", [claim], project_id="p-north")
+        self.assertEqual(first["saved"], 1)
+        self.assertEqual(second["saved"], 1)
+        self.assertEqual(len(vault.list_claims(project_id="p-north")), 1)
+        self.assertEqual(vault.list_claims(project_id="p-south"), [])
+        self.assertEqual(vault.list_claims()[0]["evidence"], claim["evidence"])
+
+        with self.assertRaises(KnowledgeBaseError):
+            vault.save_claims("05-Инструкции/NAMING.md", [{**claim, "evidence": "Это придуманный текст"}])
+        with self.assertRaises(KnowledgeBaseError):
+            vault.save_claims("05-Инструкции/NAMING.md", [{**claim, "source_heading": "Несуществующий раздел"}])
+        with self.assertRaises(KnowledgeBaseError):
+            vault.save_claims("05-Инструкции/NAMING.md", [{**claim, "scope": {"project_id": "p-south"}}],
+                              project_id="p-north")
+
     def test_conflict_review_tool_is_project_scoped_and_decision_requires_confirmation(self):
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         vault.reconcile_claims([
