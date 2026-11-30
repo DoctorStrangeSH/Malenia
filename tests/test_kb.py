@@ -146,6 +146,50 @@ class KnowledgeVaultTests(unittest.TestCase):
         global_paths = [item["path"] for item in global_search["result"]["results"]]
         self.assertIn("South/RULE.md", global_paths)
 
+    def test_crer_classifies_relations_without_guessing_winners(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        base = {"claim_id": "a", "source_id": "spec-A", "subject_key": "group.max_members",
+                "predicate": "max_members", "value": 12, "scope": {"project_id": "demo", "system": "planner"},
+                "valid_from": "2026-01-01", "valid_until": "2026-12-31"}
+        other = {**base, "claim_id": "b", "source_id": "note-B", "value": 20}
+        self.assertEqual(vault.classify_claim_relation(base, other)["relation"], "CONTRADICTS")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "scope": {"project_id": "other"}})["relation"],
+                         "SCOPE_DISTINCT")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "valid_from": "2027-01-01",
+                         "valid_until": "2027-12-31"})["relation"], "TEMPORALLY_DISTINCT")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "value": 12})["relation"], "DUPLICATES")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "predicate": "requires_training"})["relation"],
+                         "COMPLEMENTS")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "claim_id": "b",
+                         "supersedes": ["a"], "supersession_evidence": True})["relation"], "SUPERSEDES")
+        self.assertEqual(vault.classify_claim_relation(base, {"claim_id": "x"})["relation"],
+                         "INSUFFICIENT_EVIDENCE")
+
+    def test_crer_persists_conflict_case_idempotently_with_provenance_refs(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        claims = [
+            {"claim_id": "claim-A", "source_id": "signed-specification-A",
+             "subject_key": "training-group.max_members", "predicate": "max_members", "value": 12,
+             "scope": {"project_id": "demo-process", "system": "training-planner", "version": "2.0"},
+             "authority": "approved_owner"},
+            {"claim_id": "claim-B", "source_id": "participant-note-B",
+             "subject_key": "training-group.max_members", "predicate": "max_members", "value": 20,
+             "scope": {"project_id": "demo-process", "system": "training-planner", "version": "2.0"},
+             "authority": "unconfirmed"},
+        ]
+        first = vault.reconcile_claims(claims)
+        self.assertEqual(first["relations"][0]["relation"], "CONTRADICTS")
+        self.assertEqual(len(first["conflicts"]), 1)
+        self.assertTrue(first["conflicts"][0]["owner_decision_required"])
+        self.assertIn("AUTHORITY_MISMATCH", first["conflicts"][0]["reason_codes"])
+        second = vault.reconcile_claims(claims)
+        self.assertEqual(second["conflicts"][0]["conflict_id"], first["conflicts"][0]["conflict_id"])
+        saved = vault.list_conflict_cases()
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0]["resolution"], "UNRESOLVED")
+        self.assertEqual(saved[0]["claims"][0]["source_id"], "signed-specification-A")
+        self.assertEqual(saved[0]["revision"], 1)
+
     def test_github_sync_uses_token_and_reads_markdown_only(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
