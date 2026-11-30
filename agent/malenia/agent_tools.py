@@ -448,6 +448,7 @@ class ToolBox:
         return {"count": len(claims), "claims": claims}
 
     def _kb_prepare_synthesis(self, args: dict, conversation_id: str = "") -> dict:
+        from .kb import KnowledgeBaseError
         if self.vault is None:
             raise ToolError("База знаний не подключена")
         project_id = None
