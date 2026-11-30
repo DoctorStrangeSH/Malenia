@@ -170,7 +170,7 @@ class KnowledgeVault:
 
         scope_a = a.get("scope") if isinstance(a.get("scope"), dict) else {}
         scope_b = b.get("scope") if isinstance(b.get("scope"), dict) else {}
-        for field in ("project_id", "process", "system", "environment"):
+        for field in ("project_id", "process", "system", "environment", "version"):
             va, vb = scope_a.get(field), scope_b.get(field)
             if va not in (None, "") and vb not in (None, "") and str(va) != str(vb):
                 return {"relation": "SCOPE_DISTINCT", "reason_codes": [f"SCOPE_DIFFERS_{field.upper()}"]}
@@ -202,15 +202,15 @@ class KnowledgeVault:
         if (conditions_a is None) != (conditions_b is None):
             return {"relation": "REFINES", "reason_codes": ["ONE_CLAIM_HAS_EXPLICIT_CONDITIONS"]}
 
+        supports_a = a.get("supports") or []
+        supports_b = b.get("supports") or []
+        if (aid and aid in supports_b) or (bid and bid in supports_a):
+            return {"relation": "SUPPORTS", "reason_codes": ["EXPLICIT_SUPPORT_REFERENCE"]}
         value_a, value_b = a.get("value"), b.get("value")
         if value_a is None or value_b is None:
             return {"relation": "INSUFFICIENT_EVIDENCE", "reason_codes": ["CLAIM_VALUE_UNKNOWN"]}
         if value_a == value_b:
             return {"relation": "DUPLICATES", "reason_codes": ["SAME_SUBJECT_PREDICATE_VALUE"]}
-        supports_a = a.get("supports") or []
-        supports_b = b.get("supports") or []
-        if (aid and aid in supports_b) or (bid and bid in supports_a):
-            return {"relation": "SUPPORTS", "reason_codes": ["EXPLICIT_SUPPORT_REFERENCE"]}
         return {"relation": "CONTRADICTS", "reason_codes": ["SAME_SCOPE_DIFFERENT_VALUE"]}
 
     def reconcile_claims(self, claims: list[dict]) -> dict:
@@ -221,9 +221,17 @@ class KnowledgeVault:
         for claim in claims:
             if not isinstance(claim, dict):
                 continue
+            source_id = str(claim.get("source_id") or claim.get("path") or "")[:300]
+            claim_id = str(claim.get("claim_id") or "")[:120]
+            if not claim_id:
+                identity = {"source_id": source_id, "subject_key": claim.get("subject_key"),
+                            "predicate": claim.get("predicate"), "value": claim.get("value")}
+                claim_id = "claim-" + hashlib.sha256(
+                    json.dumps(identity, ensure_ascii=False, sort_keys=True, default=str).encode()
+                ).hexdigest()[:20]
             normalized.append({
-                "claim_id": str(claim.get("claim_id") or "")[:120],
-                "source_id": str(claim.get("source_id") or claim.get("path") or "")[:300],
+                "claim_id": claim_id,
+                "source_id": source_id,
                 "subject_key": str(claim.get("subject_key") or "")[:300],
                 "predicate": str(claim.get("predicate") or "")[:120],
                 "value": claim.get("value"),
@@ -255,10 +263,12 @@ class KnowledgeVault:
                     reason_codes.append("AUTHORITY_MISMATCH")
                 case = {
                     "conflict_id": conflict_id, "subject_key": left["subject_key"], "scope": scope,
-                    "claims": [{"claim_id": item["claim_id"], "source_id": item["source_id"],
-                                "authority": item["authority"], "validity": {
-                                    "valid_from": item["valid_from"], "valid_until": item["valid_until"]}}
-                               for item in (left, right)],
+                    "claims": sorted(
+                    [{"claim_id": item["claim_id"], "source_id": item["source_id"],
+                      "authority": item["authority"], "validity": {
+                          "valid_from": item["valid_from"], "valid_until": item["valid_until"]}}
+                     for item in (left, right)],
+                    key=lambda item: item["claim_id"]),
                     "relation": "CONTRADICTS", "resolution": "UNRESOLVED",
                     "reason_codes": sorted(set(reason_codes)), "owner_decision_required": True,
                 }
