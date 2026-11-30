@@ -413,6 +413,12 @@ class ToolBox:
     def _kb_decide_conflict(self, args: dict) -> dict:
         if self.vault is None:
             raise ToolError("База знаний не подключена")
+        project_id = args.get("_project_id")
+        if project_id:
+            case = next((item for item in self.vault.list_conflict_cases(200)
+                         if item["conflict_id"] == str(args.get("conflict_id") or "")), None)
+            if case is None or case.get("scope", {}).get("project_id") != project_id:
+                raise ToolError("Конфликт находится за пределами текущего проекта")
         from .kb import KnowledgeBaseError
         try:
             return self.vault.decide_conflict_case(
@@ -580,6 +586,14 @@ class ToolBox:
                 return {"status": "done", "result": result}
             except Exception as error:  # surfaced to the model, never crashes the chat
                 return {"status": "error", "error": str(getattr(error, "code", "") or error)[:300]}
+        if name == "decide_knowledge_conflict" and conversation_id:
+            try:
+                with self.store._session() as db:
+                    project = db.execute("SELECT project_id FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+                if project and project["project_id"]:
+                    args["_project_id"] = project["project_id"]
+            except sqlite3.OperationalError:
+                pass
         action = {"id": str(uuid.uuid4()), "conversation_id": conversation_id, "message_id": None,
                   "tool": name, "arguments": json.dumps(args, ensure_ascii=False)[:200_000],
                   "summary": tool["summary"](args)[:300], "status": "pending" if tool["risk"] == "confirm" else "ui",
