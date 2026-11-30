@@ -81,8 +81,8 @@ class KnowledgeVaultTests(unittest.TestCase):
         south = self.folder / "South"
         north.mkdir()
         south.mkdir()
-        (north / "RULE.md").write_text("# Север\\nОбщее слово: только Север использует правило.", "utf-8")
-        (south / "RULE.md").write_text("# Маяк\\nОбщее слово: только Маяк использует правило.", "utf-8")
+        (north / "RULE.md").write_text("# Север\nОбщее слово: только Север использует правило.", "utf-8")
+        (south / "RULE.md").write_text("# Маяк\nОбщее слово: только Маяк использует правило.", "utf-8")
 
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         vault.configure({"folder": str(self.folder)})
@@ -102,8 +102,8 @@ class KnowledgeVaultTests(unittest.TestCase):
         south = self.folder / "South"
         north.mkdir()
         south.mkdir()
-        (north / "RULE.md").write_text("# Север\\nОбщее слово: правило только для Севера.", "utf-8")
-        (south / "RULE.md").write_text("# Маяк\\nОбщее слово: правило только для Маяка.", "utf-8")
+        (north / "RULE.md").write_text("# Север\nОбщее слово: правило только для Севера.", "utf-8")
+        (south / "RULE.md").write_text("# Маяк\nОбщее слово: правило только для Маяка.", "utf-8")
 
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         vault.configure({"folder": str(self.folder)})
