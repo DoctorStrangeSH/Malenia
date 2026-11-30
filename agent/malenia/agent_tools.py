@@ -252,6 +252,17 @@ class ToolBox:
                  _schema({"path": {**text, "description": "Путь документа из результатов поиска или часть названия"},
                           "section": {**text, "description": "Необязательно: часть заголовка раздела"}}, ["path"]),
                  "safe", self._kb_document)
+        self.add("list_knowledge_conflicts",
+                 "Показать сохранённые противоречия между утверждениями базы знаний. Используй, когда источники расходятся; не выбирай победителя автоматически.",
+                 _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 50}}, []), "safe",
+                 self._kb_conflicts)
+        self.add("decide_knowledge_conflict",
+                 "Зафиксировать явное решение владельца по конфликту знаний. Никогда не решай самостоятельно: сначала покажи источники и попроси пользователя выбрать. Решение требует подтверждения.",
+                 _schema({"conflict_id": text,
+                          "decision": {"type": "string", "enum": ["ACCEPT_LEFT", "ACCEPT_RIGHT", "KEEP_BOTH", "MARK_NOT_COMPARABLE", "DEFER"]},
+                          "note": {**text, "description": "Обоснование решения (необязательно)"}}, ["conflict_id", "decision"]), "confirm",
+                 self._kb_decide_conflict,
+                 lambda a: f"Зафиксировать решение {a.get('decision')} для конфликта {a.get('conflict_id')}")
         self.add("update_knowledge_base",
                  "Дополнить или исправить инструкцию в базе знаний пользователя (сохраняется в его репозиторий/папку). "
                  "Используй, когда пользователь поправил тебя или научил новому правилу и согласен закрепить это в инструкции. "
@@ -380,6 +391,37 @@ class ToolBox:
             return {"results": [], "note": "По этим словам ничего не найдено. Вот все документы базы — открой подходящий "
                                            "через read_knowledge_document по пути:", "documents": documents}
         return {"results": [{"path": f["path"], "section": f["heading"], "text": f["content"][:1500]} for f in found]}
+
+    def _kb_conflicts(self, args: dict, conversation_id: str = "") -> dict:
+        if self.vault is None:
+            raise ToolError("База знаний не подключена")
+        limit = max(1, min(int(args.get("limit") or 20), 50))
+        cases = self.vault.list_conflict_cases(limit=limit)
+        project_id = None
+        if conversation_id:
+            try:
+                with self.store._session() as db:
+                    row = db.execute("SELECT project_id FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+                project_id = row["project_id"] if row else None
+            except sqlite3.OperationalError:
+                project_id = None
+        if project_id:
+            cases = [case for case in cases if case.get("scope", {}).get("project_id") == project_id]
+        return {"count": len(cases), "cases": cases,
+                "note": "Конфликты не разрешаются автоматически. Для решения покажи пользователю обе стороны и запроси явный выбор."}
+
+    def _kb_decide_conflict(self, args: dict) -> dict:
+        if self.vault is None:
+            raise ToolError("База знаний не подключена")
+        from .kb import KnowledgeBaseError
+        try:
+            return self.vault.decide_conflict_case(
+                str(args.get("conflict_id") or ""),
+                str(args.get("decision") or ""),
+                str(args.get("note") or ""),
+            )
+        except KnowledgeBaseError as error:
+            raise ToolError(str(error)) from None
 
     def _kb_update(self, args: dict) -> dict:
         if self.vault is None:
@@ -531,6 +573,8 @@ class ToolBox:
                     result = self._kb_search(args, conversation_id)
                 elif name == "read_knowledge_document":
                     result = self._kb_document(args, conversation_id)
+                elif name == "list_knowledge_conflicts":
+                    result = self._kb_conflicts(args, conversation_id)
                 else:
                     result = tool["handler"](args)
                 return {"status": "done", "result": result}
