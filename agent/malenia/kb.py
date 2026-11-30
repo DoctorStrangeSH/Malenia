@@ -8,7 +8,9 @@ with tools, so instructions are understood in context rather than replayed.
 """
 from __future__ import annotations
 
+import hashlib
 import io
+import json
 import math
 import re
 from array import array
@@ -123,7 +125,184 @@ class KnowledgeVault:
                 CREATE TABLE IF NOT EXISTS kb_vectors (chunk INTEGER PRIMARY KEY, vector BLOB NOT NULL);
                 CREATE VIRTUAL TABLE IF NOT EXISTS kb_chunks USING fts5(
                     path UNINDEXED, heading, content, tokenize='unicode61 remove_diacritics 2');
+                CREATE TABLE IF NOT EXISTS kb_conflicts (
+                    conflict_id TEXT PRIMARY KEY,
+                    fingerprint TEXT NOT NULL UNIQUE,
+                    subject_key TEXT NOT NULL,
+                    scope_json TEXT NOT NULL,
+                    claims_json TEXT NOT NULL,
+                    relation TEXT NOT NULL,
+                    resolution TEXT NOT NULL DEFAULT 'UNRESOLVED',
+                    reason_codes_json TEXT NOT NULL,
+                    owner_decision_required INTEGER NOT NULL DEFAULT 1,
+                    revision INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS kb_conflict_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    conflict_id TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    snapshot_json TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(conflict_id, revision)
+                );
             """)
+
+    # ---- claim relations and conflict cases ----------------------------
+    RELATIONS = {
+        "SUPPORTS", "COMPLEMENTS", "REFINES", "CONTRADICTS", "SUPERSEDES",
+        "TEMPORALLY_DISTINCT", "SCOPE_DISTINCT", "DUPLICATES", "INSUFFICIENT_EVIDENCE",
+    }
+
+    @staticmethod
+    def classify_claim_relation(left: dict, right: dict) -> dict:
+        """Classify two normalized claims conservatively; never infer authority from recency."""
+        if not isinstance(left, dict) or not isinstance(right, dict):
+            return {"relation": "INSUFFICIENT_EVIDENCE", "reason_codes": ["CLAIM_NOT_OBJECT"]}
+        a, b = left, right
+        subject_a, subject_b = str(a.get("subject_key") or "").strip(), str(b.get("subject_key") or "").strip()
+        predicate_a, predicate_b = str(a.get("predicate") or "").strip(), str(b.get("predicate") or "").strip()
+        if not subject_a or not subject_b or not predicate_a or not predicate_b:
+            return {"relation": "INSUFFICIENT_EVIDENCE", "reason_codes": ["SUBJECT_OR_PREDICATE_UNKNOWN"]}
+        if subject_a != subject_b:
+            return {"relation": "INSUFFICIENT_EVIDENCE", "reason_codes": ["DIFFERENT_SUBJECTS"]}
+
+        scope_a = a.get("scope") if isinstance(a.get("scope"), dict) else {}
+        scope_b = b.get("scope") if isinstance(b.get("scope"), dict) else {}
+        for field in ("project_id", "process", "system", "environment"):
+            va, vb = scope_a.get(field), scope_b.get(field)
+            if va not in (None, "") and vb not in (None, "") and str(va) != str(vb):
+                return {"relation": "SCOPE_DISTINCT", "reason_codes": [f"SCOPE_DIFFERS_{field.upper()}"]}
+
+        start_a, end_a = a.get("valid_from"), a.get("valid_until")
+        start_b, end_b = b.get("valid_from"), b.get("valid_until")
+        if (end_a and start_b and str(end_a) < str(start_b)) or (end_b and start_a and str(end_b) < str(start_a)):
+            return {"relation": "TEMPORALLY_DISTINCT", "reason_codes": ["VALIDITY_PERIODS_DO_NOT_OVERLAP"]}
+
+        aid, bid = str(a.get("claim_id") or ""), str(b.get("claim_id") or "")
+        if aid and aid in (b.get("supersedes") or []) and b.get("supersession_evidence"):
+            return {"relation": "SUPERSEDES", "reason_codes": ["EXPLICIT_SUPERSESSION_EVIDENCE"]}
+        if bid and bid in (a.get("supersedes") or []) and a.get("supersession_evidence"):
+            return {"relation": "SUPERSEDES", "reason_codes": ["EXPLICIT_SUPERSESSION_EVIDENCE"]}
+
+        if predicate_a != predicate_b:
+            return {"relation": "COMPLEMENTS", "reason_codes": ["DIFFERENT_PREDICATES_SAME_SUBJECT"]}
+
+        conditions_a = a.get("conditions")
+        conditions_b = b.get("conditions")
+        if conditions_a and conditions_b and conditions_a != conditions_b:
+            if isinstance(conditions_a, dict) and isinstance(conditions_b, dict):
+                keys_a, keys_b = set(conditions_a), set(conditions_b)
+                if keys_a < keys_b and all(conditions_a[k] == conditions_b[k] for k in keys_a):
+                    return {"relation": "REFINES", "reason_codes": ["RIGHT_HAS_MORE_SPECIFIC_CONDITIONS"]}
+                if keys_b < keys_a and all(conditions_b[k] == conditions_a[k] for k in keys_b):
+                    return {"relation": "REFINES", "reason_codes": ["LEFT_HAS_MORE_SPECIFIC_CONDITIONS"]}
+            return {"relation": "INSUFFICIENT_EVIDENCE", "reason_codes": ["CONDITIONS_NOT_COMPARABLE"]}
+        if (conditions_a is None) != (conditions_b is None):
+            return {"relation": "REFINES", "reason_codes": ["ONE_CLAIM_HAS_EXPLICIT_CONDITIONS"]}
+
+        value_a, value_b = a.get("value"), b.get("value")
+        if value_a is None or value_b is None:
+            return {"relation": "INSUFFICIENT_EVIDENCE", "reason_codes": ["CLAIM_VALUE_UNKNOWN"]}
+        if value_a == value_b:
+            return {"relation": "DUPLICATES", "reason_codes": ["SAME_SUBJECT_PREDICATE_VALUE"]}
+        supports_a = a.get("supports") or []
+        supports_b = b.get("supports") or []
+        if (aid and aid in supports_b) or (bid and bid in supports_a):
+            return {"relation": "SUPPORTS", "reason_codes": ["EXPLICIT_SUPPORT_REFERENCE"]}
+        return {"relation": "CONTRADICTS", "reason_codes": ["SAME_SCOPE_DIFFERENT_VALUE"]}
+
+    def reconcile_claims(self, claims: list[dict]) -> dict:
+        """Classify claim pairs and persist only genuine unresolved contradictions."""
+        if not isinstance(claims, list) or len(claims) > 200:
+            raise KnowledgeBaseError("Ожидается список не более чем из 200 утверждений")
+        normalized = []
+        for claim in claims:
+            if not isinstance(claim, dict):
+                continue
+            normalized.append({
+                "claim_id": str(claim.get("claim_id") or "")[:120],
+                "source_id": str(claim.get("source_id") or claim.get("path") or "")[:300],
+                "subject_key": str(claim.get("subject_key") or "")[:300],
+                "predicate": str(claim.get("predicate") or "")[:120],
+                "value": claim.get("value"),
+                "conditions": claim.get("conditions"),
+                "scope": claim.get("scope") if isinstance(claim.get("scope"), dict) else {},
+                "valid_from": claim.get("valid_from"),
+                "valid_until": claim.get("valid_until"),
+                "authority": str(claim.get("authority") or "unknown")[:80],
+                "supersedes": claim.get("supersedes") if isinstance(claim.get("supersedes"), list) else [],
+                "supersession_evidence": bool(claim.get("supersession_evidence")),
+                "supports": claim.get("supports") if isinstance(claim.get("supports"), list) else [],
+            })
+        relations, conflicts = [], []
+        for index, left in enumerate(normalized):
+            for right in normalized[index + 1:]:
+                result = self.classify_claim_relation(left, right)
+                relation = {"left_claim_id": left["claim_id"], "right_claim_id": right["claim_id"], **result}
+                relations.append(relation)
+                if result["relation"] != "CONTRADICTS":
+                    continue
+                # Store references and metadata only; never duplicate full source text.
+                scope = left["scope"]
+                pair = sorted((left["claim_id"] or left["source_id"], right["claim_id"] or right["source_id"]))
+                fingerprint_data = {"subject_key": left["subject_key"], "scope": scope, "claims": pair}
+                fingerprint = hashlib.sha256(json.dumps(fingerprint_data, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+                conflict_id = "conflict-" + fingerprint[:24]
+                reason_codes = list(result["reason_codes"])
+                if left["authority"] != right["authority"]:
+                    reason_codes.append("AUTHORITY_MISMATCH")
+                case = {
+                    "conflict_id": conflict_id, "subject_key": left["subject_key"], "scope": scope,
+                    "claims": [{"claim_id": item["claim_id"], "source_id": item["source_id"],
+                                "authority": item["authority"], "validity": {
+                                    "valid_from": item["valid_from"], "valid_until": item["valid_until"]}}
+                               for item in (left, right)],
+                    "relation": "CONTRADICTS", "resolution": "UNRESOLVED",
+                    "reason_codes": sorted(set(reason_codes)), "owner_decision_required": True,
+                }
+                self._save_conflict_case(case, fingerprint)
+                conflicts.append(case)
+        return {"relations": relations, "conflicts": conflicts}
+
+    def _save_conflict_case(self, case: dict, fingerprint: str) -> None:
+        now = _now()
+        scope_json = json.dumps(case["scope"], ensure_ascii=False, sort_keys=True)
+        claims_json = json.dumps(case["claims"], ensure_ascii=False, sort_keys=True)
+        reasons_json = json.dumps(case["reason_codes"], ensure_ascii=False)
+        with self.store._session() as db:
+            existing = db.execute("SELECT * FROM kb_conflicts WHERE fingerprint = ?", (fingerprint,)).fetchone()
+            if existing:
+                unchanged = (existing["claims_json"] == claims_json and existing["reason_codes_json"] == reasons_json
+                             and existing["scope_json"] == scope_json)
+                if unchanged:
+                    return
+                snapshot = {key: existing[key] for key in existing.keys()}
+                db.execute("INSERT OR IGNORE INTO kb_conflict_history(conflict_id, revision, snapshot_json, created_at) VALUES (?,?,?,?)",
+                           (existing["conflict_id"], existing["revision"], json.dumps(snapshot, ensure_ascii=False), now))
+                db.execute("""UPDATE kb_conflicts SET claims_json=?, reason_codes_json=?, scope_json=?,
+                              revision=revision+1, updated_at=? WHERE fingerprint=?""",
+                           (claims_json, reasons_json, scope_json, now, fingerprint))
+                return
+            db.execute("""INSERT INTO kb_conflicts
+                (conflict_id, fingerprint, subject_key, scope_json, claims_json, relation, resolution,
+                 reason_codes_json, owner_decision_required, revision, created_at, updated_at)
+                VALUES (?,?,?,?,?,'CONTRADICTS','UNRESOLVED',?,1,1,?,?)""",
+                (case["conflict_id"], fingerprint, case["subject_key"], scope_json, claims_json, reasons_json, now, now))
+
+    def list_conflict_cases(self, limit: int = 50) -> list[dict]:
+        limit = max(1, min(int(limit), 200))
+        with self.store._session() as db:
+            rows = db.execute("SELECT * FROM kb_conflicts ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()
+        return [{
+            "conflict_id": row["conflict_id"], "subject_key": row["subject_key"],
+            "scope": json.loads(row["scope_json"]), "claims": json.loads(row["claims_json"]),
+            "relation": row["relation"], "resolution": row["resolution"],
+            "reason_codes": json.loads(row["reason_codes_json"]),
+            "owner_decision_required": bool(row["owner_decision_required"]),
+            "revision": row["revision"], "created_at": row["created_at"], "updated_at": row["updated_at"],
+        } for row in rows]
 
     # ---- configuration --------------------------------------------------
     def config(self) -> dict:
