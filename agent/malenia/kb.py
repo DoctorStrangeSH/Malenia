@@ -309,7 +309,7 @@ class KnowledgeVault:
         if not source_path or not isinstance(claims, list) or not claims or len(claims) > 100:
             raise KnowledgeBaseError("Укажите источник и от 1 до 100 утверждений")
         with self.store._session() as db:
-            source = db.execute("SELECT body FROM kb_docs WHERE path=?", (source_path,)).fetchone()
+            source = db.execute("SELECT title, body FROM kb_docs WHERE path=?", (source_path,)).fetchone()
             if source is None:
                 raise KnowledgeBaseError("Источник отсутствует в текущем индексе базы знаний")
             body = source["body"]
@@ -323,7 +323,7 @@ class KnowledgeVault:
                 predicate = str(item.get("predicate") or "").strip()[:120]
                 if not heading or not evidence or evidence not in body or not subject or not predicate or "value" not in item:
                     raise KnowledgeBaseError("Утверждение отклонено: нужны заголовок, точная цитата из источника, объект, признак и значение")
-                if not any(heading.casefold() in h.casefold() for h, _ in split_sections(body, Path(source_path).stem)):
+                if not any(heading.casefold() in h.casefold() for h, _ in split_sections(body, source["title"])):
                     raise KnowledgeBaseError("Заголовок утверждения не найден в исходном документе")
                 scope = item.get("scope") if isinstance(item.get("scope"), dict) else {}
                 if project_id:
