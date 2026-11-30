@@ -76,6 +76,26 @@ class KnowledgeVaultTests(unittest.TestCase):
         self.assertEqual(vault.search("", 3), [])
         self.assertEqual(vault.search('"*) OR (', 3), [])
 
+    def test_context_for_scope_never_falls_back_to_other_projects(self):
+        north = self.folder / "North"
+        south = self.folder / "South"
+        north.mkdir()
+        south.mkdir()
+        (north / "RULE.md").write_text("# Север\\nОбщее слово: только Север использует правило.", "utf-8")
+        (south / "RULE.md").write_text("# Маяк\\nОбщее слово: только Маяк использует правило.", "utf-8")
+
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.configure({"folder": str(self.folder)})
+        vault.sync()
+
+        scoped = vault.context_for("общее слово правило", scope="North/")
+        self.assertTrue(scoped)
+        self.assertTrue(all(item["path"].startswith("North/") for item in scoped))
+        self.assertNotIn("South/RULE.md", [item["path"] for item in scoped])
+
+        unscoped = vault.context_for("общее слово правило")
+        self.assertTrue(any(item["path"].startswith("South/") for item in unscoped))
+
     def test_github_sync_uses_token_and_reads_markdown_only(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
