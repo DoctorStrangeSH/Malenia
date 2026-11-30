@@ -355,6 +355,58 @@ class KnowledgeVaultTests(unittest.TestCase):
         self.assertEqual(listed["status"], "done")
         self.assertEqual(listed["result"]["count"], 1)
 
+    def test_knowledge_map_is_read_only_evidence_backed_and_reports_gaps(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.configure({"folder": str(self.folder)})
+        vault.sync()
+        claim = {
+            "source_heading": "Наименования товаров › 5. Маршрут B — логистические заказы LO",
+            "evidence": "Ищи в логистике только цифры номера.",
+            "subject_key": "inventory.order_lookup", "predicate": "lookup_method",
+            "value": "search_digits_in_logistics", "scope": {"project_id": "p-north"},
+            "authority": "unknown",
+        }
+        vault.save_claims("05-Инструкции/NAMING.md", [claim], project_id="p-north")
+        vault.reconcile_claims([
+            {"claim_id": "claim-left", "source_id": "05-Инструкции/NAMING.md",
+             "subject_key": "inventory.order_lookup", "predicate": "lookup_method",
+             "value": "digits_only", "scope": {"project_id": "p-north"}},
+            {"claim_id": "claim-right", "source_id": "05-Инструкции/NAMING.md",
+             "subject_key": "inventory.order_lookup", "predicate": "lookup_method",
+             "value": "full_text", "scope": {"project_id": "p-north"}},
+        ])
+        before = vault.list_claims(project_id="p-north")
+        graph = vault.knowledge_map(project_id="p-north", source_prefix="05-Инструкции")
+        after = vault.list_claims(project_id="p-north")
+        self.assertEqual(before, after)
+        self.assertTrue(graph["read_only"])
+        self.assertEqual(graph["summary"]["sources"], 1)
+        self.assertEqual(graph["summary"]["claims"], 1)
+        self.assertEqual(graph["summary"]["unmapped_sources"], 0)
+        self.assertEqual(graph["summary"]["incomplete_claims"], 1)
+        self.assertTrue(any(edge["relation"] == "SUPPORTED_BY" for edge in graph["edges"]))
+        self.assertIn("conditions", graph["gaps"]["incomplete_claims"][0]["missing"])
+        self.assertIn("validity_period", graph["gaps"]["incomplete_claims"][0]["missing"])
+
+    def test_knowledge_map_project_scope_does_not_expose_other_project_sources(self):
+        north = self.folder / "North"
+        south = self.folder / "South"
+        north.mkdir()
+        south.mkdir()
+        (north / "RULE.md").write_text("# Север\\nПравило Севера.", "utf-8")
+        (south / "RULE.md").write_text("# Маяк\\nПравило Маяка.", "utf-8")
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.configure({"folder": str(self.folder)})
+        vault.sync()
+        vault.save_claims("North/RULE.md", [{
+            "source_heading": "Север", "evidence": "Правило Севера.",
+            "subject_key": "north.rule", "predicate": "rule", "value": "north",
+            "scope": {"project_id": "p-north"},
+        }], project_id="p-north")
+        graph = vault.knowledge_map(project_id="p-north")
+        self.assertEqual([item["path"] for item in graph["nodes"]["sources"]], ["North/RULE.md"])
+        self.assertNotIn("South/RULE.md", [item["path"] for item in graph["nodes"]["sources"]])
+
     def test_conflict_review_tool_is_project_scoped_and_decision_requires_confirmation(self):
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         vault.reconcile_claims([
