@@ -150,13 +150,13 @@ class ToolTests(Base):
             "steps": "1. Сверить заголовки. 2. Проверить итоговые суммы."
         }, "conversation-plan")
         result = self.toolbox.run("prepare_task_plan", {
-            "query": "Проанализировать отчёт и найти ошибки",
+            "query": "Анализ отчёта таблица: найти ошибки",
             "constraints": ["Не менять исходный файл", "Показать найденные расхождения"],
             "context": {"system": "inventory", "version": "2.0"}
         }, "conversation-plan")
         self.assertEqual(result["status"], "done")
         plan = result["result"]
-        self.assertEqual(plan["goal"], "Проанализировать отчёт и найти ошибки")
+        self.assertEqual(plan["goal"], "Анализ отчёта таблица: найти ошибки")
         self.assertEqual(plan["user_constraints"], [
             "Не менять исходный файл", "Показать найденные расхождения"])
         self.assertEqual(plan["knowledge_context"]["status"], "READY")
