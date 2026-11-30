@@ -392,6 +392,14 @@ class KnowledgeVault:
         limit = max(1, min(int(limit), 12))
         prefix = str(source_prefix or "").strip().strip("/")
         found = self.search(query, limit=limit, scope=(prefix + "/") if prefix else None)
+        project_claims = self.list_claims(project_id=project_id, limit=500)
+        if prefix:
+            project_claims = [claim for claim in project_claims
+                              if claim["source_id"] == prefix or claim["source_id"].startswith(prefix + "/")]
+        if project_id:
+            # Never include global search hits in a project synthesis unless that project has claims for them.
+            allowed_paths = {claim["source_id"] for claim in project_claims}
+            found = [item for item in found if item.get("path") in allowed_paths]
         documents = []
         seen_paths = set()
         for item in found:
@@ -404,11 +412,7 @@ class KnowledgeVault:
                 "excerpt": str(item.get("content") or "")[:1800],
                 "evidence_status": "SOURCE_EXCERPT_NOT_STRUCTURED_CLAIM",
             })
-        claims = self.list_claims(project_id=project_id, limit=500)
-        if prefix:
-            claims = [claim for claim in claims
-                      if claim["source_id"] == prefix or claim["source_id"].startswith(prefix + "/")]
-        claims = [claim for claim in claims if claim["source_id"] in seen_paths]
+        claims = [claim for claim in project_claims if claim["source_id"] in seen_paths]
         claim_ids = {claim["claim_id"] for claim in claims}
         claim_items = []
         for claim in claims[:100]:
