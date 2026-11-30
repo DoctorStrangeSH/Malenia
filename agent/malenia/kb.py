@@ -383,6 +383,105 @@ class KnowledgeVault:
             })
         return claims
 
+    def prepare_synthesis(self, query: str, project_id: str | None = None,
+                          source_prefix: str | None = None, limit: int = 8) -> dict:
+        """Prepare a read-only, source-traceable synthesis packet; never generate or save conclusions."""
+        query = str(query or "").strip()
+        if not query:
+            raise KnowledgeBaseError("Укажите вопрос или тему для синтеза")
+        limit = max(1, min(int(limit), 12))
+        prefix = str(source_prefix or "").strip().strip("/")
+        found = self.search(query, limit=limit, scope=(prefix + "/") if prefix else None)
+        documents = []
+        seen_paths = set()
+        for item in found:
+            path = str(item.get("path") or "")
+            if not path or path in seen_paths:
+                continue
+            seen_paths.add(path)
+            documents.append({
+                "path": path, "heading": str(item.get("heading") or ""),
+                "excerpt": str(item.get("content") or "")[:1800],
+                "evidence_status": "SOURCE_EXCERPT_NOT_STRUCTURED_CLAIM",
+            })
+        claims = self.list_claims(project_id=project_id, limit=500)
+        if prefix:
+            claims = [claim for claim in claims
+                      if claim["source_id"] == prefix or claim["source_id"].startswith(prefix + "/")]
+        claims = [claim for claim in claims if claim["source_id"] in seen_paths]
+        claim_ids = {claim["claim_id"] for claim in claims}
+        claim_items = []
+        for claim in claims[:100]:
+            missing = []
+            if not claim["conditions"]:
+                missing.append("conditions")
+            if not claim["valid_from"] and not claim["valid_until"]:
+                missing.append("validity_period")
+            if claim["authority"] in ("", "unknown"):
+                missing.append("authority")
+            claim_items.append({
+                **claim,
+                "epistemic_status": "SOURCE_BACKED_CLAIM_NOT_INDEPENDENTLY_VERIFIED",
+                "missing_context": missing,
+            })
+        cases = self.list_conflict_cases(limit=200)
+        if project_id:
+            cases = [case for case in cases if case.get("scope", {}).get("project_id") == project_id]
+        if prefix:
+            cases = [case for case in cases if all(
+                str(item.get("source_id") or "") == prefix or
+                str(item.get("source_id") or "").startswith(prefix + "/")
+                for item in case.get("claims", [])
+            )]
+        relevant_conflicts = []
+        for case in cases:
+            ids = {str(item.get("claim_id") or "") for item in case.get("claims", [])}
+            if ids.intersection(claim_ids):
+                relevant_conflicts.append(case)
+        relations = []
+        for index, left in enumerate(claims):
+            for right in claims[index + 1:]:
+                if left["scope"] != right["scope"]:
+                    continue
+                relation = self.classify_claim_relation(left, right)
+                relations.append({
+                    "left_claim_id": left["claim_id"], "right_claim_id": right["claim_id"],
+                    **relation,
+                })
+                if len(relations) >= 100:
+                    break
+            if len(relations) >= 100:
+                break
+        return {
+            "read_only": True,
+            "query": query,
+            "scope": {"project_id": project_id, "source_prefix": prefix or None},
+            "documents": documents,
+            "claims": claim_items,
+            "relations": relations,
+            "conflicts": relevant_conflicts,
+            "synthesis_guidance": {
+                "facts": "Не объявляй содержание источника объективно подтверждённым фактом; цитируй его как утверждение конкретного источника.",
+                "rules": "Называй правило действующим только при наличии подтверждения области и периода применимости.",
+                "inferences": "Отделяй логический вывод от исходных утверждений и перечисляй посылки.",
+                "hypotheses": "Помечай неподтверждённые объяснения как гипотезы.",
+                "unknowns": "Если источников недостаточно, явно укажи неизвестное и не заполняй пробелы догадками.",
+                "conflicts": "Не выбирай победителя автоматически; используй только зарегистрированное решение владельца.",
+            },
+            "coverage": {
+                "documents": len(documents), "structured_claims": len(claim_items),
+                "relations": len(relations), "conflicts": len(relevant_conflicts),
+                "has_unstructured_sources": any(not any(c["source_id"] == d["path"] for c in claims)
+                                                 for d in documents),
+            },
+            "limitations": [
+                "Пакет содержит только найденные фрагменты и сохранённые утверждения; это не полный пересказ всех документов.",
+                "Точные цитаты подтверждают наличие формулировки в источнике, но не истинность утверждения.",
+                "Применимость по времени и условиям нельзя установить, если эти метаданные отсутствуют.",
+                "Пакет не изменяет документы, утверждения или решения по конфликтам.",
+            ],
+        }
+
     def knowledge_map(self, project_id: str | None = None, source_prefix: str | None = None,
                      limit: int = 200) -> dict:
         """Build a read-only, evidence-backed graph from indexed sources and saved claims."""
