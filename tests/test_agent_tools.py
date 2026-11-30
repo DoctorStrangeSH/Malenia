@@ -176,6 +176,7 @@ class ToolTests(Base):
         self.assertEqual(plan["user_constraints"], [
             "Не менять исходный файл", "Показать найденные расхождения"])
         self.assertEqual(plan["knowledge_context"]["status"], "READY")
+        self.assertIn("Не менять исходный файл", plan["knowledge_context"]["packet"]["query"])
         self.assertEqual(plan["knowledge_context"]["packet"]["context"]["version"], "2.0")
         self.assertEqual(plan["knowledge_context"]["packet"]["project_id"], "project-north")
         self.assertEqual(plan["knowledge_context"]["packet"]["source_prefix"], "North")
