@@ -137,6 +137,40 @@ class ToolTests(Base):
         with self.assertRaises(ToolError):
             ws.set_root(str(Path.home()))
 
+    def test_prepare_task_plan_combines_goal_constraints_skills_and_readonly_knowledge(self):
+        class CaptureVault:
+            def prepare_synthesis(self, **kwargs):
+                return {"query": kwargs["query"], "context": kwargs["context"],
+                        "project_id": kwargs["project_id"], "documents": []}
+
+        self.toolbox.vault = CaptureVault()
+        self.toolbox.run("learn_skill", {
+            "title": "Проверка отчётов",
+            "when": "анализ отчёта таблица",
+            "steps": "1. Сверить заголовки. 2. Проверить итоговые суммы."
+        }, "conversation-plan")
+        result = self.toolbox.run("prepare_task_plan", {
+            "query": "Проанализировать отчёт и найти ошибки",
+            "constraints": ["Не менять исходный файл", "Показать найденные расхождения"],
+            "context": {"system": "inventory", "version": "2.0"}
+        }, "conversation-plan")
+        self.assertEqual(result["status"], "done")
+        plan = result["result"]
+        self.assertEqual(plan["goal"], "Проанализировать отчёт и найти ошибки")
+        self.assertEqual(plan["user_constraints"], [
+            "Не менять исходный файл", "Показать найденные расхождения"])
+        self.assertEqual(plan["knowledge_context"]["status"], "READY")
+        self.assertEqual(plan["knowledge_context"]["packet"]["context"]["version"], "2.0")
+        self.assertTrue(plan["planning_contract"])
+        self.assertEqual(plan["side_effects"], "NONE: только чтение контекста; план не сохранён, внешние действия не выполнялись.")
+        self.assertTrue(any(skill["title"] == "Проверка отчётов"
+                            for skill in plan["relevant_approved_skills"]))
+
+    def test_prepare_task_plan_rejects_empty_or_oversized_goal(self):
+        for query in ("", "x" * 2001):
+            result = self.toolbox.run("prepare_task_plan", {"query": query}, "c")
+            self.assertEqual(result["status"], "error")
+
     def test_safe_tools_run_and_confirm_tools_wait(self):
         done = self.toolbox.run("calculate", {"expression": "2+2"}, "c")
         self.assertEqual(done, {"status": "done", "result": {"result": 4}})
