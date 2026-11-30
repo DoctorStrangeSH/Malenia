@@ -183,6 +183,44 @@ class KnowledgeVault:
     }
 
     @staticmethod
+    def assess_claim_applicability(claim: dict, context: dict | None = None) -> dict:
+        """Assess only explicit scope/condition matches; missing context is never treated as a match."""
+        if not isinstance(claim, dict):
+            return {"status": "INSUFFICIENT_CONTEXT", "reason_codes": ["CLAIM_NOT_OBJECT"],
+                    "matched": [], "missing": [], "mismatched": []}
+        context = context if isinstance(context, dict) else {}
+        scope = claim.get("scope") if isinstance(claim.get("scope"), dict) else {}
+        conditions = claim.get("conditions") if isinstance(claim.get("conditions"), dict) else {}
+        matched, missing, mismatched = [], [], []
+        for source, target, prefix in ((scope, context, "SCOPE"), (conditions, context, "CONDITION")):
+            for key, expected in source.items():
+                if key not in target or target.get(key) in (None, ""):
+                    missing.append(f"{prefix}:{key}")
+                elif target.get(key) != expected:
+                    mismatched.append(f"{prefix}:{key}")
+                else:
+                    matched.append(f"{prefix}:{key}")
+        start, end = claim.get("valid_from"), claim.get("valid_until")
+        as_of = context.get("as_of")
+        if (start or end) and not as_of:
+            missing.append("VALIDITY:as_of")
+        elif as_of and ((start and str(as_of) < str(start)) or (end and str(as_of) > str(end))):
+            mismatched.append("VALIDITY:as_of")
+        elif as_of and (start or end):
+            matched.append("VALIDITY:as_of")
+        if mismatched:
+            status = "NOT_APPLICABLE"
+            reasons = ["EXPLICIT_CONTEXT_MISMATCH"]
+        elif missing:
+            status = "INSUFFICIENT_CONTEXT"
+            reasons = ["REQUIRED_CONTEXT_NOT_PROVIDED"]
+        else:
+            status = "APPLICABLE_IN_PROVIDED_CONTEXT"
+            reasons = ["ALL_DECLARED_SCOPE_AND_CONDITIONS_MATCH"]
+        return {"status": status, "reason_codes": reasons,
+                "matched": matched, "missing": missing, "mismatched": mismatched}
+
+    @staticmethod
     def classify_claim_relation(left: dict, right: dict) -> dict:
         """Classify two normalized claims conservatively; never infer authority from recency."""
         if not isinstance(left, dict) or not isinstance(right, dict):
@@ -222,12 +260,20 @@ class KnowledgeVault:
             if isinstance(conditions_a, dict) and isinstance(conditions_b, dict):
                 keys_a, keys_b = set(conditions_a), set(conditions_b)
                 if keys_a < keys_b and all(conditions_a[k] == conditions_b[k] for k in keys_a):
-                    return {"relation": "REFINES", "reason_codes": ["RIGHT_HAS_MORE_SPECIFIC_CONDITIONS"]}
+                    return {"relation": "REFINES", "reason_codes": ["RIGHT_HAS_MORE_SPECIFIC_CONDITIONS"],
+                            "more_specific_claim": "right"}
                 if keys_b < keys_a and all(conditions_b[k] == conditions_a[k] for k in keys_b):
-                    return {"relation": "REFINES", "reason_codes": ["LEFT_HAS_MORE_SPECIFIC_CONDITIONS"]}
+                    return {"relation": "REFINES", "reason_codes": ["LEFT_HAS_MORE_SPECIFIC_CONDITIONS"],
+                            "more_specific_claim": "left"}
+                shared = keys_a & keys_b
+                if shared and any(conditions_a[key] != conditions_b[key] for key in shared):
+                    return {"relation": "CONDITIONAL_VARIANTS",
+                            "reason_codes": ["EXPLICIT_CONDITION_VALUES_DIFFER"],
+                            "note": "Утверждения могут относиться к разным контекстам; требуется контекст запроса."}
             return {"relation": "INSUFFICIENT_EVIDENCE", "reason_codes": ["CONDITIONS_NOT_COMPARABLE"]}
-        if (conditions_a is None) != (conditions_b is None):
-            return {"relation": "REFINES", "reason_codes": ["ONE_CLAIM_HAS_EXPLICIT_CONDITIONS"]}
+        if (bool(conditions_a) != bool(conditions_b)):
+            return {"relation": "REFINES", "reason_codes": ["ONE_CLAIM_HAS_EXPLICIT_CONDITIONS"],
+                    "more_specific_claim": "left" if conditions_a else "right"}
 
         supports_a = a.get("supports") or []
         supports_b = b.get("supports") or []
