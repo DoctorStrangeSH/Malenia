@@ -315,6 +315,30 @@ class KnowledgeVaultTests(unittest.TestCase):
             vault.save_claims("05-Инструкции/NAMING.md", [{**claim, "scope": {"project_id": "p-south"}}],
                               project_id="p-north")
 
+    def test_agent_claim_save_tool_waits_for_user_approval(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.configure({"folder": str(self.folder)})
+        vault.sync()
+        tools = ToolBox(self.store, self.settings, vault=vault)
+        args = {
+            "source_path": "05-Инструкции/NAMING.md",
+            "claims": [{
+                "source_heading": "Наименования товаров › 5. Маршрут B — логистические заказы LO",
+                "evidence": "Ищи в логистике только цифры номера.",
+                "subject_key": "inventory.order_lookup", "predicate": "lookup_method",
+                "value": "search_digits_in_logistics",
+            }],
+        }
+        pending = tools.run("save_knowledge_claims", args, "c1")
+        self.assertEqual(pending["status"], "pending")
+        self.assertEqual(vault.list_claims(), [])
+        done = tools.decide(pending["action"]["id"], approve=True)
+        self.assertEqual(done["status"], "done")
+        self.assertEqual(len(vault.list_claims()), 1)
+        listed = tools.run("list_knowledge_claims", {}, "c1")
+        self.assertEqual(listed["status"], "done")
+        self.assertEqual(listed["result"]["count"], 1)
+
     def test_conflict_review_tool_is_project_scoped_and_decision_requires_confirmation(self):
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         vault.reconcile_claims([
