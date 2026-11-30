@@ -184,14 +184,21 @@ class KnowledgeVault:
 
     @staticmethod
     def assess_claim_applicability(claim: dict, context: dict | None = None) -> dict:
-        """Assess only explicit scope/condition matches; missing context is never treated as a match."""
+        """Assess only explicit scope/condition matches; missing or malformed metadata is never a match."""
         if not isinstance(claim, dict):
             return {"status": "INSUFFICIENT_CONTEXT", "reason_codes": ["CLAIM_NOT_OBJECT"],
                     "matched": [], "missing": [], "mismatched": []}
         context = context if isinstance(context, dict) else {}
-        scope = claim.get("scope") if isinstance(claim.get("scope"), dict) else {}
-        conditions = claim.get("conditions") if isinstance(claim.get("conditions"), dict) else {}
+        raw_scope, raw_conditions = claim.get("scope"), claim.get("conditions")
+        scope = raw_scope if isinstance(raw_scope, dict) else {}
+        conditions = raw_conditions if isinstance(raw_conditions, dict) else {}
         matched, missing, mismatched = [], [], []
+        if raw_scope not in (None, {}) and not isinstance(raw_scope, dict):
+            missing.append("SCOPE:unreadable")
+        if raw_conditions not in (None, {}) and not isinstance(raw_conditions, dict):
+            missing.append("CONDITION:unreadable")
+        if not scope and not conditions and not claim.get("valid_from") and not claim.get("valid_until"):
+            missing.append("APPLICABILITY:no_declared_scope_or_conditions")
         for source, target, prefix in ((scope, context, "SCOPE"), (conditions, context, "CONDITION")):
             for key, expected in source.items():
                 if key not in target or target.get(key) in (None, ""):
@@ -202,8 +209,15 @@ class KnowledgeVault:
                     matched.append(f"{prefix}:{key}")
         start, end = claim.get("valid_from"), claim.get("valid_until")
         as_of = context.get("as_of")
+        iso_date = re.compile(r"^\\d{4}-\\d{2}-\\d{2}$")
+        if start and not iso_date.fullmatch(str(start)):
+            missing.append("VALIDITY:invalid_valid_from")
+        if end and not iso_date.fullmatch(str(end)):
+            missing.append("VALIDITY:invalid_valid_until")
         if (start or end) and not as_of:
             missing.append("VALIDITY:as_of")
+        elif as_of and not iso_date.fullmatch(str(as_of)):
+            missing.append("VALIDITY:invalid_as_of")
         elif as_of and ((start and str(as_of) < str(start)) or (end and str(as_of) > str(end))):
             mismatched.append("VALIDITY:as_of")
         elif as_of and (start or end):
@@ -213,7 +227,7 @@ class KnowledgeVault:
             reasons = ["EXPLICIT_CONTEXT_MISMATCH"]
         elif missing:
             status = "INSUFFICIENT_CONTEXT"
-            reasons = ["REQUIRED_CONTEXT_NOT_PROVIDED"]
+            reasons = ["REQUIRED_CONTEXT_OR_APPLICABILITY_METADATA_MISSING"]
         else:
             status = "APPLICABLE_IN_PROVIDED_CONTEXT"
             reasons = ["ALL_DECLARED_SCOPE_AND_CONDITIONS_MATCH"]
