@@ -246,6 +246,16 @@ class KnowledgeVaultTests(unittest.TestCase):
             {"project_id": "north", "as_of": "2026-06-01"})
         self.assertEqual(malformed["status"], "INSUFFICIENT_CONTEXT")
         self.assertIn("VALIDITY:invalid_valid_from", malformed["missing"])
+        impossible_date = vault.assess_claim_applicability(
+            {"scope": {"project_id": "north"}, "valid_from": "2026-99-99"},
+            {"project_id": "north", "as_of": "2026-06-01"})
+        self.assertEqual(impossible_date["status"], "INSUFFICIENT_CONTEXT")
+        reversed_period = vault.assess_claim_applicability(
+            {"scope": {"project_id": "north"}, "valid_from": "2026-12-01",
+             "valid_until": "2026-01-01"},
+            {"project_id": "north", "as_of": "2026-06-01"})
+        self.assertEqual(reversed_period["status"], "INSUFFICIENT_CONTEXT")
+        self.assertIn("VALIDITY:reversed_period", reversed_period["missing"])
 
     def test_claim_relation_distinguishes_conditional_variants(self):
         base = {"claim_id": "a", "subject_key": "inventory.lookup", "predicate": "method",
