@@ -481,9 +481,16 @@ class KnowledgeVault:
         return {"path": row["path"], "title": row["title"], "content": body[:30000], "truncated": len(body) > 30000}
 
     def context_for(self, query: str, budget: int = 5000, scope: str | None = None) -> list[dict]:
+        """Build model context without crossing an explicitly selected project scope.
+
+        A project scope is a hard boundary, not a ranking preference. Global
+        fallback here can silently mix another project's instructions into the
+        active conversation. Callers that intentionally need cross-project
+        comparison must request it explicitly through a separate retrieval path.
+        """
         chosen, used = [], 0
-        found = self.search(query, 6, scope) if scope else []
-        for item in found + [i for i in self.search(query, 6) if i["path"] not in {f["path"] for f in found}]:
+        found = self.search(query, 6, scope) if scope else self.search(query, 6)
+        for item in found:
             if used + len(item["content"]) > budget:
                 continue
             chosen.append(item)
