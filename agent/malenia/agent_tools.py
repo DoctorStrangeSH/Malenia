@@ -616,8 +616,9 @@ class ToolBox:
                      "note": "База знаний не подключена; не делай выводов о наличии или отсутствии правил."}
         if self.vault is not None:
             try:
+                knowledge_query = " ".join([goal, *constraints])[:3000]
                 knowledge = self._kb_prepare_synthesis(
-                    {"query": goal, "context": context, "limit": 8}, conversation_id)
+                    {"query": knowledge_query, "context": context, "limit": 8}, conversation_id)
                 knowledge = {"status": "READY", "packet": knowledge}
             except Exception as error:
                 knowledge = {"status": "UNAVAILABLE", "note": str(error)[:240]}
