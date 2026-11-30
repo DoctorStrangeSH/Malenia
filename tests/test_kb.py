@@ -201,6 +201,39 @@ class KnowledgeVaultTests(unittest.TestCase):
         self.assertEqual(saved[0]["claims"][0]["source_id"], "signed-specification-A")
         self.assertEqual(saved[0]["revision"], 1)
 
+    def test_conflict_owner_decisions_are_audited_and_never_rewrite_claims(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        claims = [
+            {"claim_id": "left", "source_id": "signed-spec", "subject_key": "group.max",
+             "predicate": "max", "value": 12, "scope": {"project_id": "demo"}},
+            {"claim_id": "right", "source_id": "participant-note", "subject_key": "group.max",
+             "predicate": "max", "value": 20, "scope": {"project_id": "demo"}},
+        ]
+        conflict = vault.reconcile_claims(claims)["conflicts"][0]
+        conflict_id = conflict["conflict_id"]
+
+        deferred = vault.decide_conflict_case(conflict_id, "DEFER", "Нужны дополнительные доказательства")
+        self.assertTrue(deferred["owner_decision_required"])
+        self.assertEqual(deferred["resolution"], "DEFER")
+
+        accepted = vault.decide_conflict_case(conflict_id, "ACCEPT_LEFT", "Подтверждена спецификация", "owner")
+        self.assertFalse(accepted["owner_decision_required"])
+        self.assertEqual(accepted["resolution"], "ACCEPT_LEFT")
+        saved = vault.list_conflict_cases()[0]
+        self.assertEqual(saved["claims"], conflict["claims"])
+        self.assertEqual(saved["revision"], 3)
+
+        history = vault.conflict_decision_history(conflict_id)
+        self.assertEqual([item["decision"] for item in history], ["ACCEPT_LEFT", "DEFER"])
+        self.assertEqual(history[0]["note"], "Подтверждена спецификация")
+
+    def test_conflict_owner_decision_rejects_unknown_decision_and_id(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        with self.assertRaises(KnowledgeBaseError):
+            vault.decide_conflict_case("missing", "ACCEPT_LEFT")
+        with self.assertRaises(KnowledgeBaseError):
+            vault.decide_conflict_case("missing", "PICK_NEWEST")
+
     def test_github_sync_uses_token_and_reads_markdown_only(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
