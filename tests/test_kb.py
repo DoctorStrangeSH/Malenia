@@ -158,6 +158,11 @@ class KnowledgeVaultTests(unittest.TestCase):
         self.assertEqual(vault.classify_claim_relation(base, {**other, "valid_from": "2027-01-01",
                          "valid_until": "2027-12-31"})["relation"], "TEMPORALLY_DISTINCT")
         self.assertEqual(vault.classify_claim_relation(base, {**other, "value": 12})["relation"], "DUPLICATES")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "scope": {"project_id": "demo",
+                         "system": "planner", "version": "3.0"}})["relation"], "SCOPE_DISTINCT")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "supports": ["a"]})["relation"], "SUPPORTS")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "conditions": {"region": "DE"}})["relation"],
+                         "REFINES")
         self.assertEqual(vault.classify_claim_relation(base, {**other, "predicate": "requires_training"})["relation"],
                          "COMPLEMENTS")
         self.assertEqual(vault.classify_claim_relation(base, {**other, "claim_id": "b",
