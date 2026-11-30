@@ -396,8 +396,8 @@ class KnowledgeVault:
         if prefix:
             project_claims = [claim for claim in project_claims
                               if claim["source_id"] == prefix or claim["source_id"].startswith(prefix + "/")]
-        if project_id:
-            # Never include global search hits in a project synthesis unless that project has claims for them.
+        if project_id and not prefix:
+            # Without an explicit project folder, only paths already anchored by this project's claims are safe.
             allowed_paths = {claim["source_id"] for claim in project_claims}
             found = [item for item in found if item.get("path") in allowed_paths]
         documents = []
