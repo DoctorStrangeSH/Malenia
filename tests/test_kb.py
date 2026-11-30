@@ -81,8 +81,8 @@ class KnowledgeVaultTests(unittest.TestCase):
         south = self.folder / "South"
         north.mkdir()
         south.mkdir()
-        (north / "RULE.md").write_text("# Север\\nОбщее слово: только Север использует правило.", "utf-8")
-        (south / "RULE.md").write_text("# Маяк\\nОбщее слово: только Маяк использует правило.", "utf-8")
+        (north / "RULE.md").write_text("# Север\nОбщее слово: только Север использует правило.", "utf-8")
+        (south / "RULE.md").write_text("# Маяк\nОбщее слово: только Маяк использует правило.", "utf-8")
 
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         vault.configure({"folder": str(self.folder)})
@@ -102,8 +102,8 @@ class KnowledgeVaultTests(unittest.TestCase):
         south = self.folder / "South"
         north.mkdir()
         south.mkdir()
-        (north / "RULE.md").write_text("# Север\\nОбщее слово: правило только для Севера.", "utf-8")
-        (south / "RULE.md").write_text("# Маяк\\nОбщее слово: правило только для Маяка.", "utf-8")
+        (north / "RULE.md").write_text("# Север\nОбщее слово: правило только для Севера.", "utf-8")
+        (south / "RULE.md").write_text("# Маяк\nОбщее слово: правило только для Маяка.", "utf-8")
 
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         vault.configure({"folder": str(self.folder)})
@@ -155,7 +155,7 @@ class KnowledgeVaultTests(unittest.TestCase):
     def test_crer_classifies_relations_without_guessing_winners(self):
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         base = {"claim_id": "a", "source_id": "spec-A", "subject_key": "group.max_members",
-                "predicate": "max_members", "value": 12, "scope": {"project_id": "demo", "system": "planner"},
+                "predicate": "max_members", "value": 12, "scope": {"project_id": "demo", "system": "planner", "version": "2.0"},
                 "valid_from": "2026-01-01", "valid_until": "2026-12-31"}
         other = {**base, "claim_id": "b", "source_id": "note-B", "value": 20}
         self.assertEqual(vault.classify_claim_relation(base, other)["relation"], "CONTRADICTS")
