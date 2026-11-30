@@ -268,8 +268,11 @@ class ToolBox:
                  _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 100}}, []), "safe",
                  self._kb_list_claims)
         self.add("prepare_knowledge_synthesis",
-                 "Подготовить read-only пакет для ответа на сложный вопрос по нескольким источникам: найденные фрагменты, сохранённые утверждения, отношения и зарегистрированные конфликты с происхождением. Не генерирует окончательный вывод и ничего не сохраняет. Используй для синтеза, сравнения и составления алгоритма по базе знаний.",
-                 _schema({"query": text, "limit": {"type": "integer", "minimum": 1, "maximum": 12}}, ["query"]), "safe",
+                 "Подготовить read-only пакет для ответа на сложный вопрос по нескольким источникам. Передавай context только с условиями, явно указанными пользователем в текущем запросе/разговоре или закреплёнными в настройках текущего проекта; не угадывай отсутствующие значения. Поле project_id определяется приложением и не принимается из context. Инструмент проверяет применимость утверждений, не генерирует окончательный вывод и ничего не сохраняет.",
+                 _schema({"query": text,
+                          "context": {"type": "object", "description": "Явно известный контекст запроса: system, version, environment, process, region, channel, as_of и другие ключи условий из источников. Не заполняй предположениями.",
+                                      "additionalProperties": {"type": ["string", "number", "boolean"]}},
+                          "limit": {"type": "integer", "minimum": 1, "maximum": 12}}, ["query"]), "safe",
                  self._kb_prepare_synthesis)
         self.add("get_knowledge_map",
                  "Построить read-only карту базы знаний: документы, сохранённые утверждения, подтверждённые источниками связи, общие темы, противоречия и пробелы. SAME_SUBJECT означает только общий ключ, не согласие значений. Учитывай область текущего проекта.",
@@ -471,6 +474,7 @@ class ToolBox:
                 project_id=project_id,
                 source_prefix=source_prefix,
                 limit=max(1, min(int(args.get("limit") or 8), 12)),
+                context=args.get("context") if isinstance(args.get("context"), dict) else {},
             )
         except KnowledgeBaseError as error:
             raise ToolError(str(error)) from None
