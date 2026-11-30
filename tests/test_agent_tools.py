@@ -141,9 +141,25 @@ class ToolTests(Base):
         class CaptureVault:
             def prepare_synthesis(self, **kwargs):
                 return {"query": kwargs["query"], "context": kwargs["context"],
-                        "project_id": kwargs["project_id"], "documents": []}
+                        "project_id": kwargs["project_id"], "source_prefix": kwargs["source_prefix"],
+                        "documents": []}
 
         self.toolbox.vault = CaptureVault()
+        with self.store._session() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '',
+                    kb_scope TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, project_id TEXT
+                );
+            """)
+            db.execute("INSERT OR REPLACE INTO projects(id,name,kb_scope,created_at,updated_at) VALUES (?,?,?,?,?)",
+                       ("project-north", "Север", "North", "now", "now"))
+            db.execute("INSERT OR REPLACE INTO conversations(id,title,created_at,updated_at,project_id) VALUES (?,?,?,?,?)",
+                       ("conversation-plan", "Тест", "now", "now", "project-north"))
         self.toolbox.run("learn_skill", {
             "title": "Проверка отчётов",
             "when": "анализ отчёта таблица",
@@ -152,7 +168,7 @@ class ToolTests(Base):
         result = self.toolbox.run("prepare_task_plan", {
             "query": "Анализ отчёта таблица: найти ошибки",
             "constraints": ["Не менять исходный файл", "Показать найденные расхождения"],
-            "context": {"system": "inventory", "version": "2.0"}
+            "context": {"project_id": "project-south", "system": "inventory", "version": "2.0"}
         }, "conversation-plan")
         self.assertEqual(result["status"], "done")
         plan = result["result"]
@@ -161,6 +177,9 @@ class ToolTests(Base):
             "Не менять исходный файл", "Показать найденные расхождения"])
         self.assertEqual(plan["knowledge_context"]["status"], "READY")
         self.assertEqual(plan["knowledge_context"]["packet"]["context"]["version"], "2.0")
+        self.assertEqual(plan["knowledge_context"]["packet"]["project_id"], "project-north")
+        self.assertEqual(plan["knowledge_context"]["packet"]["source_prefix"], "North")
+        self.assertEqual(plan["knowledge_context"]["packet"]["context"]["project_id"], "project-north")
         self.assertTrue(plan["planning_contract"])
         self.assertEqual(plan["side_effects"], "NONE: только чтение контекста; план не сохранён, внешние действия не выполнялись.")
         self.assertTrue(any(skill["title"] == "Проверка отчётов"
