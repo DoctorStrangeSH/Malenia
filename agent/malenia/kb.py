@@ -17,6 +17,7 @@ from array import array
 import threading
 import time
 import zipfile
+from datetime import date
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -209,14 +210,24 @@ class KnowledgeVault:
                     matched.append(f"{prefix}:{key}")
         start, end = claim.get("valid_from"), claim.get("valid_until")
         as_of = context.get("as_of")
-        iso_date = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-        if start and not iso_date.fullmatch(str(start)):
+        def valid_iso_date(value):
+            if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+                return False
+            try:
+                date.fromisoformat(value)
+                return True
+            except ValueError:
+                return False
+
+        if start and not valid_iso_date(start):
             missing.append("VALIDITY:invalid_valid_from")
-        if end and not iso_date.fullmatch(str(end)):
+        if end and not valid_iso_date(end):
             missing.append("VALIDITY:invalid_valid_until")
+        if start and end and valid_iso_date(start) and valid_iso_date(end) and start > end:
+            missing.append("VALIDITY:reversed_period")
         if (start or end) and not as_of:
             missing.append("VALIDITY:as_of")
-        elif as_of and not iso_date.fullmatch(str(as_of)):
+        elif as_of and not valid_iso_date(as_of):
             missing.append("VALIDITY:invalid_as_of")
         elif as_of and ((start and str(as_of) < str(start)) or (end and str(as_of) > str(end))):
             mismatched.append("VALIDITY:as_of")
