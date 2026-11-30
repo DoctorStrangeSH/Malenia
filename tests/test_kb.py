@@ -320,6 +320,22 @@ class KnowledgeVaultTests(unittest.TestCase):
         vault.configure({"folder": str(self.folder)})
         vault.sync()
         tools = ToolBox(self.store, self.settings, vault=vault)
+        with self.store._session() as db:
+            db.executescript("""
+                CREATE TABLE projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                    instructions TEXT NOT NULL DEFAULT '', kb_scope TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE conversations (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, project_id TEXT
+                );
+            """)
+            db.execute("INSERT INTO projects VALUES (?,?,?,?,?,?)",
+                       ("p-north", "Север", "", "05-Инструкции", "now", "now"))
+            db.execute("INSERT INTO conversations VALUES (?,?,?,?,?)",
+                       ("c-north", "Север", "now", "now", "p-north"))
         args = {
             "source_path": "05-Инструкции/NAMING.md",
             "claims": [{
@@ -329,13 +345,13 @@ class KnowledgeVaultTests(unittest.TestCase):
                 "value": "search_digits_in_logistics",
             }],
         }
-        pending = tools.run("save_knowledge_claims", args, "c1")
+        pending = tools.run("save_knowledge_claims", args, "c-north")
         self.assertEqual(pending["status"], "pending")
         self.assertEqual(vault.list_claims(), [])
         done = tools.decide(pending["action"]["id"], approve=True)
         self.assertEqual(done["status"], "done")
         self.assertEqual(len(vault.list_claims()), 1)
-        listed = tools.run("list_knowledge_claims", {}, "c1")
+        listed = tools.run("list_knowledge_claims", {}, "c-north")
         self.assertEqual(listed["status"], "done")
         self.assertEqual(listed["result"]["count"], 1)
 
