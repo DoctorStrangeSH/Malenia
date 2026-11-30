@@ -267,6 +267,10 @@ class ToolBox:
                  "Показать структурированные утверждения, ранее извлечённые из базы знаний. Используй для анализа знаний и проверки связей.",
                  _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 100}}, []), "safe",
                  self._kb_list_claims)
+        self.add("get_knowledge_map",
+                 "Построить read-only карту базы знаний: документы, сохранённые утверждения, подтверждённые источниками связи, общие темы, противоречия и пробелы. SAME_SUBJECT означает только общий ключ, не согласие значений. Учитывай область текущего проекта.",
+                 _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 200}}, []), "safe",
+                 self._kb_knowledge_map)
         self.add("list_knowledge_conflicts",
                  "Показать сохранённые противоречия между утверждениями базы знаний. Используй, когда источники расходятся; не выбирай победителя автоматически.",
                  _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 50}}, []), "safe",
@@ -438,6 +442,29 @@ class ToolBox:
                 pass
         claims = self.vault.list_claims(project_id=project_id, limit=max(1, min(int(args.get("limit") or 30), 100)))
         return {"count": len(claims), "claims": claims}
+
+    def _kb_knowledge_map(self, args: dict, conversation_id: str = "") -> dict:
+        if self.vault is None:
+            raise ToolError("База знаний не подключена")
+        project_id = None
+        source_prefix = None
+        if conversation_id:
+            try:
+                with self.store._session() as db:
+                    row = db.execute(
+                        "SELECT p.id AS project_id, p.kb_scope FROM conversations c "
+                        "LEFT JOIN projects p ON p.id=c.project_id WHERE c.id=?", (conversation_id,)
+                    ).fetchone()
+                if row:
+                    project_id = row["project_id"]
+                    source_prefix = row["kb_scope"]
+            except sqlite3.OperationalError:
+                pass
+        result = self.vault.knowledge_map(
+            project_id=project_id, source_prefix=source_prefix,
+            limit=max(1, min(int(args.get("limit") or 100), 200)),
+        )
+        return result
 
     def _kb_conflicts(self, args: dict, conversation_id: str = "") -> dict:
         if self.vault is None:
@@ -630,6 +657,8 @@ class ToolBox:
                     result = self._kb_conflicts(args, conversation_id)
                 elif name == "list_knowledge_claims":
                     result = self._kb_list_claims(args, conversation_id)
+                elif name == "get_knowledge_map":
+                    result = self._kb_knowledge_map(args, conversation_id)
                 else:
                     result = tool["handler"](args)
                 return {"status": "done", "result": result}
