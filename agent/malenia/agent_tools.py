@@ -14,6 +14,7 @@ import math
 import operator
 import os
 import re
+import sqlite3
 import uuid
 from pathlib import Path
 from typing import Any, Callable
@@ -343,14 +344,19 @@ class ToolBox:
         """
         if not conversation_id:
             return None
-        with self.store._session() as db:
-            row = db.execute(
-                """SELECT p.kb_scope
-                   FROM conversations c
-                   LEFT JOIN projects p ON p.id = c.project_id
-                   WHERE c.id = ?""",
-                (conversation_id,),
-            ).fetchone()
+        try:
+            with self.store._session() as db:
+                row = db.execute(
+                    """SELECT p.kb_scope
+                       FROM conversations c
+                       LEFT JOIN projects p ON p.id = c.project_id
+                       WHERE c.id = ?""",
+                    (conversation_id,),
+                ).fetchone()
+        except sqlite3.OperationalError:
+            # ToolBox is also used in isolated/legacy contexts where the
+            # Assistant-owned conversation schema may not have been created.
+            return None
         if row is None:
             return None
         scope = str(row["kb_scope"] or "").strip().strip("/")
