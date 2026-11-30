@@ -201,6 +201,14 @@ class ToolBox:
         self.add("calculate", "Точно вычислить арифметическое выражение. Используй для любых расчётов вместо счёта в уме.",
                  _schema({"expression": {**text, "description": "Например (1250*3+400)/7"}}, ["expression"]), "safe",
                  lambda a: {"result": calculate(a.get("expression", ""))})
+        self.add("prepare_task_plan",
+                 "Подготовить read-only контекст для решения сложной многошаговой задачи: цель, ограничения, подходящие утверждённые навыки и релевантные знания текущего проекта. Используй перед выполнением нетривиальной задачи. Это не готовый план и не выполнение действий: самостоятельно синтезируй последовательность, критерии успеха, риски и недостающие данные. Не выдумывай контекст.",
+                 _schema({"query": {**text, "description": "Цель пользователя или суть задачи"},
+                          "constraints": {"type": "array", "items": text, "maxItems": 12,
+                                          "description": "Явно заданные ограничения пользователя"},
+                          "context": {"type": "object", "description": "Только явно известные условия: версия, система, среда, дата и т.п.",
+                                      "additionalProperties": {"type": ["string", "number", "boolean"]}}},
+                         ["query"]), "safe", self._prepare_task_plan)
         self.add("create_plan", "Сохранить задачу или план в список планов пользователя.",
                  _schema({"title": text, "details": text}, ["title"]), "safe", self._create_plan)
         self.add("list_plans", "Показать сохранённые планы и задачи пользователя.", _schema({}, []), "safe",
@@ -583,6 +591,48 @@ class ToolBox:
                 "note": "Если карточки не найдены, предложи пользователю ссылку на поиск в магазине."}
 
 
+    def _prepare_task_plan(self, args: dict, conversation_id: str = "") -> dict:
+        """Gather grounded planning context without saving or executing anything."""
+        goal = str(args.get("query") or "").strip()
+        if not goal or len(goal) > 2000:
+            raise ToolError("Укажите цель задачи (до 2000 символов)")
+        constraints = args.get("constraints")
+        if not isinstance(constraints, list):
+            constraints = []
+        constraints = [str(item).strip()[:300] for item in constraints[:12]
+                       if isinstance(item, (str, int, float)) and str(item).strip()]
+        context = args.get("context") if isinstance(args.get("context"), dict) else {}
+        skills = []
+        if self.skills is not None:
+            try:
+                skills = self.skills.matching(goal + " " + " ".join(constraints), limit=3)
+            except Exception:
+                skills = []
+        knowledge = {"status": "NOT_CONNECTED",
+                     "note": "База знаний не подключена; не делай выводов о наличии или отсутствии правил."}
+        if self.vault is not None:
+            try:
+                knowledge = self._kb_prepare_synthesis(
+                    {"query": goal, "context": context, "limit": 8}, conversation_id)
+                knowledge = {"status": "READY", "packet": knowledge}
+            except Exception as error:
+                knowledge = {"status": "UNAVAILABLE", "note": str(error)[:240]}
+        return {
+            "goal": goal,
+            "user_constraints": constraints,
+            "relevant_approved_skills": skills,
+            "knowledge_context": knowledge,
+            "planning_contract": [
+                "Разбей цель на минимально необходимые проверяемые этапы.",
+                "Для каждого этапа укажи ожидаемый результат и способ проверки.",
+                "Отделяй подтверждённые сведения от выводов и гипотез.",
+                "Перечисли блокеры и неизвестные условия; задай один вопрос только если без ответа нельзя безопасно продолжить.",
+                "Не выполняй необратимые действия без предусмотренного подтверждения пользователя.",
+                "После действий проверь результат по исходной цели и сообщи, что DONE и NOT DONE."
+            ],
+            "side_effects": "NONE: только чтение контекста; план не сохранён, внешние действия не выполнялись."
+        }
+
     def _create_plan(self, args: dict) -> dict:
         title = str(args.get("title") or "").strip()[:200]
         if not title:
@@ -697,6 +747,8 @@ class ToolBox:
                     result = self._kb_knowledge_map(args, conversation_id)
                 elif name == "prepare_knowledge_synthesis":
                     result = self._kb_prepare_synthesis(args, conversation_id)
+                elif name == "prepare_task_plan":
+                    result = self._prepare_task_plan(args, conversation_id)
                 else:
                     result = tool["handler"](args)
                 return {"status": "done", "result": result}
