@@ -473,6 +473,8 @@ class KnowledgeVault:
                 **claim,
                 "epistemic_status": "SOURCE_BACKED_CLAIM_NOT_INDEPENDENTLY_VERIFIED",
                 "missing_context": missing,
+                "applicability_assessment": self.assess_claim_applicability(
+                    claim, {"project_id": project_id} if project_id else {}),
             })
         cases = self.list_conflict_cases(limit=200)
         if project_id:
@@ -509,6 +511,13 @@ class KnowledgeVault:
             "documents": documents,
             "claims": claim_items,
             "relations": relations,
+            "ambiguity_summary": {
+                "conditional_variants": sum(1 for item in relations if item.get("relation") == "CONDITIONAL_VARIANTS"),
+                "refinements": sum(1 for item in relations if item.get("relation") == "REFINES"),
+                "insufficient_evidence": sum(1 for item in relations if item.get("relation") == "INSUFFICIENT_EVIDENCE"),
+                "scope_distinct": sum(1 for item in relations if item.get("relation") == "SCOPE_DISTINCT"),
+                "temporally_distinct": sum(1 for item in relations if item.get("relation") == "TEMPORALLY_DISTINCT"),
+            },
             "conflicts": relevant_conflicts,
             "synthesis_guidance": {
                 "facts": "Не объявляй содержание источника объективно подтверждённым фактом; цитируй его как утверждение конкретного источника.",
