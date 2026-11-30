@@ -88,13 +88,14 @@ class KnowledgeVaultTests(unittest.TestCase):
         vault.configure({"folder": str(self.folder)})
         vault.sync()
 
-        scoped = vault.context_for("общее слово правило", scope="North/")
+        scoped = vault.context_for("север", scope="North/")
         self.assertTrue(scoped)
         self.assertTrue(all(item["path"].startswith("North/") for item in scoped))
         self.assertNotIn("South/RULE.md", [item["path"] for item in scoped])
 
-        unscoped = vault.context_for("общее слово правило")
+        unscoped = vault.context_for("маяк")
         self.assertTrue(any(item["path"].startswith("South/") for item in unscoped))
+        self.assertEqual(vault.context_for("маяк", scope="North/"), [])
 
     def test_knowledge_tools_respect_conversation_project_scope(self):
         north = self.folder / "North"
@@ -128,7 +129,7 @@ class KnowledgeVaultTests(unittest.TestCase):
                        ("c-global", "Общий чат", "now", "now", None))
 
         tools = ToolBox(self.store, self.settings, vault=vault)
-        scoped = tools.run("search_knowledge_base", {"query": "общее слово правило"}, "c-north")
+        scoped = tools.run("search_knowledge_base", {"query": "север"}, "c-north")
         self.assertEqual(scoped["status"], "done")
         paths = [item["path"] for item in scoped["result"]["results"]]
         self.assertTrue(paths)
@@ -142,7 +143,12 @@ class KnowledgeVaultTests(unittest.TestCase):
         self.assertEqual(allowed["status"], "done")
         self.assertIn("Севера", allowed["result"]["content"])
 
-        global_search = tools.run("search_knowledge_base", {"query": "общее слово правило"}, "c-global")
+        blocked_search = tools.run("search_knowledge_base", {"query": "маяк"}, "c-north")
+        self.assertEqual(blocked_search["status"], "done")
+        self.assertEqual(blocked_search["result"]["results"], [])
+        self.assertTrue(all(item.startswith("Наименования") is False for item in blocked_search["result"]["documents"]))
+
+        global_search = tools.run("search_knowledge_base", {"query": "маяк"}, "c-global")
         global_paths = [item["path"] for item in global_search["result"]["results"]]
         self.assertIn("South/RULE.md", global_paths)
 
