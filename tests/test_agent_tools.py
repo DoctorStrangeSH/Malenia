@@ -179,7 +179,7 @@ class ToolTests(Base):
         self.assertEqual(plan["knowledge_context"]["packet"]["context"]["version"], "2.0")
         self.assertEqual(plan["knowledge_context"]["packet"]["project_id"], "project-north")
         self.assertEqual(plan["knowledge_context"]["packet"]["source_prefix"], "North")
-        self.assertEqual(plan["knowledge_context"]["packet"]["context"]["project_id"], "project-north")
+        self.assertNotIn("project_id", plan["knowledge_context"]["packet"]["context"])
         self.assertTrue(plan["planning_contract"])
         self.assertEqual(plan["side_effects"], "NONE: только чтение контекста; план не сохранён, внешние действия не выполнялись.")
         self.assertTrue(any(skill["title"] == "Проверка отчётов"
