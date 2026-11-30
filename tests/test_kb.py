@@ -158,6 +158,59 @@ class KnowledgeVaultTests(unittest.TestCase):
         self.assertEqual(graph_paths, ["North/RULE.md"])
         self.assertNotIn("South/RULE.md", graph_paths)
 
+    def test_prepare_synthesis_is_read_only_traceable_and_project_scoped(self):
+        north = self.folder / "North"
+        south = self.folder / "South"
+        north.mkdir()
+        south.mkdir()
+        (north / "RULE.md").write_text(
+            "# Север\\nВ логистике ищи только цифры номера.\\n", "utf-8")
+        (south / "RULE.md").write_text(
+            "# Маяк\\nВ логистике ищи полный текст заказа.\\n", "utf-8")
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.configure({"folder": str(self.folder)})
+        vault.sync()
+        with self.store._session() as db:
+            db.executescript("""
+                CREATE TABLE projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                    instructions TEXT NOT NULL DEFAULT '', kb_scope TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE conversations (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, project_id TEXT
+                );
+            """)
+            db.execute("INSERT INTO projects VALUES (?,?,?,?,?,?)",
+                       ("p-north", "Север", "", "North", "now", "now"))
+            db.execute("INSERT INTO conversations VALUES (?,?,?,?,?)",
+                       ("c-north", "Север", "now", "now", "p-north"))
+        vault.save_claims("North/RULE.md", [{
+            "source_heading": "Север", "evidence": "В логистике ищи только цифры номера.",
+            "subject_key": "inventory.order_lookup", "predicate": "lookup_method",
+            "value": "digits_only", "scope": {"project_id": "p-north"},
+            "authority": "approved",
+        }], project_id="p-north")
+        before = vault.list_claims(project_id="p-north")
+        packet = vault.prepare_synthesis("логистике номер", project_id="p-north", source_prefix="North")
+        after = vault.list_claims(project_id="p-north")
+        self.assertEqual(before, after)
+        self.assertTrue(packet["read_only"])
+        self.assertEqual(packet["scope"]["project_id"], "p-north")
+        self.assertTrue(packet["documents"])
+        self.assertTrue(all(item["path"].startswith("North/") for item in packet["documents"]))
+        self.assertEqual(len(packet["claims"]), 1)
+        self.assertEqual(packet["claims"][0]["epistemic_status"],
+                         "SOURCE_BACKED_CLAIM_NOT_INDEPENDENTLY_VERIFIED")
+        self.assertIn("истинность", " ".join(packet["limitations"]))
+        self.assertNotIn("South/RULE.md", [item["path"] for item in packet["documents"]])
+
+    def test_prepare_synthesis_rejects_empty_query(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        with self.assertRaises(KnowledgeBaseError):
+            vault.prepare_synthesis("")
+
     def test_crer_classifies_relations_without_guessing_winners(self):
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         base = {"claim_id": "a", "source_id": "spec-A", "subject_key": "group.max_members",
