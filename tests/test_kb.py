@@ -152,6 +152,203 @@ class KnowledgeVaultTests(unittest.TestCase):
         global_paths = [item["path"] for item in global_search["result"]["results"]]
         self.assertIn("South/RULE.md", global_paths)
 
+        graph = tools.run("get_knowledge_map", {}, "c-north")
+        self.assertEqual(graph["status"], "done")
+        graph_paths = [item["path"] for item in graph["result"]["nodes"]["sources"]]
+        self.assertEqual(graph_paths, ["North/RULE.md"])
+        self.assertNotIn("South/RULE.md", graph_paths)
+
+    def test_prepare_synthesis_is_read_only_traceable_and_project_scoped(self):
+        north = self.folder / "North"
+        south = self.folder / "South"
+        north.mkdir()
+        south.mkdir()
+        (north / "RULE.md").write_text(
+            "# Север\\nВ логистике ищи только цифры номера.\\n", "utf-8")
+        (south / "RULE.md").write_text(
+            "# Маяк\\nВ логистике ищи полный текст заказа.\\n", "utf-8")
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.configure({"folder": str(self.folder)})
+        vault.sync()
+        with self.store._session() as db:
+            db.executescript("""
+                CREATE TABLE projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                    instructions TEXT NOT NULL DEFAULT '', kb_scope TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE conversations (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, project_id TEXT
+                );
+            """)
+            db.execute("INSERT INTO projects VALUES (?,?,?,?,?,?)",
+                       ("p-north", "Север", "", "North", "now", "now"))
+            db.execute("INSERT INTO conversations VALUES (?,?,?,?,?)",
+                       ("c-north", "Север", "now", "now", "p-north"))
+        vault.save_claims("North/RULE.md", [{
+            "source_heading": "Север", "evidence": "В логистике ищи только цифры номера.",
+            "subject_key": "inventory.order_lookup", "predicate": "lookup_method",
+            "value": "digits_only", "scope": {"project_id": "p-north"},
+            "authority": "approved",
+        }], project_id="p-north")
+        before = vault.list_claims(project_id="p-north")
+        packet = vault.prepare_synthesis(
+            "логистике номер", project_id="p-north", source_prefix="North",
+            context={"project_id": "p-south", "system": "inventory", "version": "2.0"})
+        after = vault.list_claims(project_id="p-north")
+        self.assertEqual(before, after)
+        self.assertTrue(packet["read_only"])
+        self.assertEqual(packet["scope"]["project_id"], "p-north")
+        self.assertEqual(packet["context_used"]["project_id"], "p-north")
+        self.assertEqual(packet["context_used"]["version"], "2.0")
+        self.assertEqual(packet["claims"][0]["applicability_assessment"]["status"],
+                         "APPLICABLE_IN_PROVIDED_CONTEXT")
+        self.assertTrue(packet["documents"])
+        self.assertTrue(all(item["path"].startswith("North/") for item in packet["documents"]))
+        self.assertEqual(len(packet["claims"]), 1)
+        self.assertEqual(packet["claims"][0]["epistemic_status"],
+                         "SOURCE_BACKED_CLAIM_NOT_INDEPENDENTLY_VERIFIED")
+        self.assertIn("истинность", " ".join(packet["limitations"]))
+        self.assertNotIn("South/RULE.md", [item["path"] for item in packet["documents"]])
+
+    def test_prepare_synthesis_rejects_empty_query(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        with self.assertRaises(KnowledgeBaseError):
+            vault.prepare_synthesis("")
+
+    def test_claim_applicability_requires_explicit_context(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        claim = {
+            "scope": {"project_id": "north", "system": "planner", "version": "2.0"},
+            "conditions": {"region": "DE", "channel": "web"},
+            "valid_from": "2026-01-01", "valid_until": "2026-12-31",
+        }
+        missing = vault.assess_claim_applicability(claim, {"project_id": "north"})
+        self.assertEqual(missing["status"], "INSUFFICIENT_CONTEXT")
+        self.assertIn("CONDITION:region", missing["missing"])
+        mismatch = vault.assess_claim_applicability(
+            claim, {"project_id": "north", "system": "planner", "version": "2.0",
+                    "region": "US", "channel": "web", "as_of": "2026-06-01"})
+        self.assertEqual(mismatch["status"], "NOT_APPLICABLE")
+        matched = vault.assess_claim_applicability(
+            claim, {"project_id": "north", "system": "planner", "version": "2.0",
+                    "region": "DE", "channel": "web", "as_of": "2026-06-01"})
+        self.assertEqual(matched["status"], "APPLICABLE_IN_PROVIDED_CONTEXT")
+        expired = vault.assess_claim_applicability(
+            claim, {"project_id": "north", "system": "planner", "version": "2.0",
+                    "region": "DE", "channel": "web", "as_of": "2027-01-01"})
+        self.assertEqual(expired["status"], "NOT_APPLICABLE")
+        unknown = vault.assess_claim_applicability({"scope": {}, "conditions": {}}, {})
+        self.assertEqual(unknown["status"], "INSUFFICIENT_CONTEXT")
+        malformed = vault.assess_claim_applicability(
+            {"scope": {"project_id": "north"}, "valid_from": "not-a-date"},
+            {"project_id": "north", "as_of": "2026-06-01"})
+        self.assertEqual(malformed["status"], "INSUFFICIENT_CONTEXT")
+        self.assertIn("VALIDITY:invalid_valid_from", malformed["missing"])
+        impossible_date = vault.assess_claim_applicability(
+            {"scope": {"project_id": "north"}, "valid_from": "2026-99-99"},
+            {"project_id": "north", "as_of": "2026-06-01"})
+        self.assertEqual(impossible_date["status"], "INSUFFICIENT_CONTEXT")
+        reversed_period = vault.assess_claim_applicability(
+            {"scope": {"project_id": "north"}, "valid_from": "2026-12-01",
+             "valid_until": "2026-01-01"},
+            {"project_id": "north", "as_of": "2026-06-01"})
+        self.assertEqual(reversed_period["status"], "INSUFFICIENT_CONTEXT")
+        self.assertIn("VALIDITY:reversed_period", reversed_period["missing"])
+
+    def test_claim_relation_distinguishes_conditional_variants(self):
+        base = {"claim_id": "a", "subject_key": "inventory.lookup", "predicate": "method",
+                "value": "digits", "scope": {"project_id": "north"},
+                "conditions": {"channel": "web"}}
+        variant = {**base, "claim_id": "b", "value": "full_text",
+                   "conditions": {"channel": "store"}}
+        relation = KnowledgeVault.classify_claim_relation(base, variant)
+        self.assertEqual(relation["relation"], "CONDITIONAL_VARIANTS")
+        self.assertIn("EXPLICIT_CONDITION_VALUES_DIFFER", relation["reason_codes"])
+
+    def test_crer_classifies_relations_without_guessing_winners(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        base = {"claim_id": "a", "source_id": "spec-A", "subject_key": "group.max_members",
+                "predicate": "max_members", "value": 12, "scope": {"project_id": "demo", "system": "planner", "version": "2.0"},
+                "valid_from": "2026-01-01", "valid_until": "2026-12-31"}
+        other = {**base, "claim_id": "b", "source_id": "note-B", "value": 20}
+        self.assertEqual(vault.classify_claim_relation(base, other)["relation"], "CONTRADICTS")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "scope": {"project_id": "other"}})["relation"],
+                         "SCOPE_DISTINCT")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "valid_from": "2027-01-01",
+                         "valid_until": "2027-12-31"})["relation"], "TEMPORALLY_DISTINCT")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "value": 12})["relation"], "DUPLICATES")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "scope": {"project_id": "demo",
+                         "system": "planner", "version": "3.0"}})["relation"], "SCOPE_DISTINCT")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "supports": ["a"]})["relation"], "SUPPORTS")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "conditions": {"region": "DE"}})["relation"],
+                         "REFINES")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "predicate": "requires_training"})["relation"],
+                         "COMPLEMENTS")
+        self.assertEqual(vault.classify_claim_relation(base, {**other, "claim_id": "b",
+                         "supersedes": ["a"], "supersession_evidence": True})["relation"], "SUPERSEDES")
+        self.assertEqual(vault.classify_claim_relation(base, {"claim_id": "x"})["relation"],
+                         "INSUFFICIENT_EVIDENCE")
+
+    def test_crer_persists_conflict_case_idempotently_with_provenance_refs(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        claims = [
+            {"claim_id": "claim-A", "source_id": "signed-specification-A",
+             "subject_key": "training-group.max_members", "predicate": "max_members", "value": 12,
+             "scope": {"project_id": "demo-process", "system": "training-planner", "version": "2.0"},
+             "authority": "approved_owner"},
+            {"claim_id": "claim-B", "source_id": "participant-note-B",
+             "subject_key": "training-group.max_members", "predicate": "max_members", "value": 20,
+             "scope": {"project_id": "demo-process", "system": "training-planner", "version": "2.0"},
+             "authority": "unconfirmed"},
+        ]
+        first = vault.reconcile_claims(claims)
+        self.assertEqual(first["relations"][0]["relation"], "CONTRADICTS")
+        self.assertEqual(len(first["conflicts"]), 1)
+        self.assertTrue(first["conflicts"][0]["owner_decision_required"])
+        self.assertIn("AUTHORITY_MISMATCH", first["conflicts"][0]["reason_codes"])
+        second = vault.reconcile_claims(claims)
+        self.assertEqual(second["conflicts"][0]["conflict_id"], first["conflicts"][0]["conflict_id"])
+        saved = vault.list_conflict_cases()
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0]["resolution"], "UNRESOLVED")
+        self.assertEqual(saved[0]["claims"][0]["source_id"], "signed-specification-A")
+        self.assertEqual(saved[0]["revision"], 1)
+
+    def test_conflict_owner_decisions_are_audited_and_never_rewrite_claims(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        claims = [
+            {"claim_id": "left", "source_id": "signed-spec", "subject_key": "group.max",
+             "predicate": "max", "value": 12, "scope": {"project_id": "demo"}},
+            {"claim_id": "right", "source_id": "participant-note", "subject_key": "group.max",
+             "predicate": "max", "value": 20, "scope": {"project_id": "demo"}},
+        ]
+        conflict = vault.reconcile_claims(claims)["conflicts"][0]
+        conflict_id = conflict["conflict_id"]
+
+        deferred = vault.decide_conflict_case(conflict_id, "DEFER", "Нужны дополнительные доказательства")
+        self.assertTrue(deferred["owner_decision_required"])
+        self.assertEqual(deferred["resolution"], "DEFER")
+
+        accepted = vault.decide_conflict_case(conflict_id, "ACCEPT_LEFT", "Подтверждена спецификация", "owner")
+        self.assertFalse(accepted["owner_decision_required"])
+        self.assertEqual(accepted["resolution"], "ACCEPT_LEFT")
+        saved = vault.list_conflict_cases()[0]
+        self.assertEqual(saved["claims"], conflict["claims"])
+        self.assertEqual(saved["revision"], 3)
+
+        history = vault.conflict_decision_history(conflict_id)
+        self.assertEqual([item["decision"] for item in history], ["ACCEPT_LEFT", "DEFER"])
+        self.assertEqual(history[0]["note"], "Подтверждена спецификация")
+
+    def test_conflict_owner_decision_rejects_unknown_decision_and_id(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        with self.assertRaises(KnowledgeBaseError):
+            vault.decide_conflict_case("missing", "ACCEPT_LEFT")
+        with self.assertRaises(KnowledgeBaseError):
+            vault.decide_conflict_case("missing", "PICK_NEWEST")
+
     def test_github_sync_uses_token_and_reads_markdown_only(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
@@ -203,6 +400,171 @@ class KnowledgeVaultTests(unittest.TestCase):
             vault.configure({"folder": "/definitely/missing"})
         with self.assertRaises(KnowledgeBaseError):
             vault.sync()
+
+    def test_claim_extraction_requires_exact_source_evidence_and_is_idempotent(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.configure({"folder": str(self.folder)})
+        vault.sync()
+        claim = {
+            "source_heading": "Наименования товаров › 5. Маршрут B — логистические заказы LO",
+            "evidence": "Ищи в логистике только цифры номера.",
+            "subject_key": "inventory.order_lookup",
+            "predicate": "lookup_method",
+            "value": "search_digits_in_logistics",
+            "scope": {"project_id": "p-north"},
+            "authority": "operational_instruction",
+        }
+        first = vault.save_claims("05-Инструкции/NAMING.md", [claim], project_id="p-north")
+        second = vault.save_claims("05-Инструкции/NAMING.md", [claim], project_id="p-north")
+        self.assertEqual(first["saved"], 1)
+        self.assertEqual(second["saved"], 1)
+        self.assertEqual(len(vault.list_claims(project_id="p-north")), 1)
+        self.assertEqual(vault.list_claims(project_id="p-south"), [])
+        self.assertEqual(vault.list_claims()[0]["evidence"], claim["evidence"])
+
+        with self.assertRaises(KnowledgeBaseError):
+            vault.save_claims("05-Инструкции/NAMING.md", [{**claim, "evidence": "Это придуманный текст"}])
+        with self.assertRaises(KnowledgeBaseError):
+            vault.save_claims("05-Инструкции/NAMING.md", [{**claim, "source_heading": "Несуществующий раздел"}])
+        with self.assertRaises(KnowledgeBaseError):
+            vault.save_claims("05-Инструкции/NAMING.md", [{**claim, "scope": {"project_id": "p-south"}}],
+                              project_id="p-north")
+
+    def test_agent_claim_save_tool_waits_for_user_approval(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.configure({"folder": str(self.folder)})
+        vault.sync()
+        tools = ToolBox(self.store, self.settings, vault=vault)
+        with self.store._session() as db:
+            db.executescript("""
+                CREATE TABLE projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                    instructions TEXT NOT NULL DEFAULT '', kb_scope TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE conversations (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, project_id TEXT
+                );
+            """)
+            db.execute("INSERT INTO projects VALUES (?,?,?,?,?,?)",
+                       ("p-north", "Север", "", "05-Инструкции", "now", "now"))
+            db.execute("INSERT INTO conversations VALUES (?,?,?,?,?)",
+                       ("c-north", "Север", "now", "now", "p-north"))
+        args = {
+            "source_path": "05-Инструкции/NAMING.md",
+            "claims": [{
+                "source_heading": "Наименования товаров › 5. Маршрут B — логистические заказы LO",
+                "evidence": "Ищи в логистике только цифры номера.",
+                "subject_key": "inventory.order_lookup", "predicate": "lookup_method",
+                "value": "search_digits_in_logistics",
+            }],
+        }
+        pending = tools.run("save_knowledge_claims", args, "c-north")
+        self.assertEqual(pending["status"], "pending")
+        self.assertEqual(vault.list_claims(), [])
+        done = tools.decide(pending["action"]["id"], approve=True)
+        self.assertEqual(done["status"], "done")
+        self.assertEqual(len(vault.list_claims()), 1)
+        listed = tools.run("list_knowledge_claims", {}, "c-north")
+        self.assertEqual(listed["status"], "done")
+        self.assertEqual(listed["result"]["count"], 1)
+
+    def test_knowledge_map_is_read_only_evidence_backed_and_reports_gaps(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.configure({"folder": str(self.folder)})
+        vault.sync()
+        claim = {
+            "source_heading": "Наименования товаров › 5. Маршрут B — логистические заказы LO",
+            "evidence": "Ищи в логистике только цифры номера.",
+            "subject_key": "inventory.order_lookup", "predicate": "lookup_method",
+            "value": "search_digits_in_logistics", "scope": {"project_id": "p-north"},
+            "authority": "unknown",
+        }
+        vault.save_claims("05-Инструкции/NAMING.md", [claim], project_id="p-north")
+        vault.reconcile_claims([
+            {"claim_id": "claim-left", "source_id": "05-Инструкции/NAMING.md",
+             "subject_key": "inventory.order_lookup", "predicate": "lookup_method",
+             "value": "digits_only", "scope": {"project_id": "p-north"}},
+            {"claim_id": "claim-right", "source_id": "05-Инструкции/NAMING.md",
+             "subject_key": "inventory.order_lookup", "predicate": "lookup_method",
+             "value": "full_text", "scope": {"project_id": "p-north"}},
+        ])
+        before = vault.list_claims(project_id="p-north")
+        graph = vault.knowledge_map(project_id="p-north", source_prefix="05-Инструкции")
+        after = vault.list_claims(project_id="p-north")
+        self.assertEqual(before, after)
+        self.assertTrue(graph["read_only"])
+        self.assertEqual(graph["summary"]["sources"], 1)
+        self.assertEqual(graph["summary"]["claims"], 1)
+        self.assertEqual(graph["summary"]["unmapped_sources"], 0)
+        self.assertEqual(graph["summary"]["incomplete_claims"], 1)
+        self.assertTrue(any(edge["relation"] == "SUPPORTED_BY" for edge in graph["edges"]))
+        self.assertIn("conditions", graph["gaps"]["incomplete_claims"][0]["missing"])
+        self.assertIn("validity_period", graph["gaps"]["incomplete_claims"][0]["missing"])
+
+    def test_knowledge_map_project_scope_does_not_expose_other_project_sources(self):
+        north = self.folder / "North"
+        south = self.folder / "South"
+        north.mkdir()
+        south.mkdir()
+        (north / "RULE.md").write_text("# Север\\nПравило Севера.", "utf-8")
+        (south / "RULE.md").write_text("# Маяк\\nПравило Маяка.", "utf-8")
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.configure({"folder": str(self.folder)})
+        vault.sync()
+        vault.save_claims("North/RULE.md", [{
+            "source_heading": "Север", "evidence": "Правило Севера.",
+            "subject_key": "north.rule", "predicate": "rule", "value": "north",
+            "scope": {"project_id": "p-north"},
+        }], project_id="p-north")
+        graph = vault.knowledge_map(project_id="p-north")
+        self.assertEqual([item["path"] for item in graph["nodes"]["sources"]], ["North/RULE.md"])
+        self.assertNotIn("South/RULE.md", [item["path"] for item in graph["nodes"]["sources"]])
+
+    def test_conflict_review_tool_is_project_scoped_and_decision_requires_confirmation(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.reconcile_claims([
+            {"claim_id": "north-a", "source_id": "North/spec.md", "subject_key": "group.max",
+             "predicate": "max", "value": 12, "scope": {"project_id": "p-north"}},
+            {"claim_id": "north-b", "source_id": "North/note.md", "subject_key": "group.max",
+             "predicate": "max", "value": 20, "scope": {"project_id": "p-north"}},
+            {"claim_id": "south-a", "source_id": "South/spec.md", "subject_key": "group.max",
+             "predicate": "max", "value": 8, "scope": {"project_id": "p-south"}},
+            {"claim_id": "south-b", "source_id": "South/note.md", "subject_key": "group.max",
+             "predicate": "max", "value": 16, "scope": {"project_id": "p-south"}},
+        ])
+        with self.store._session() as db:
+            db.executescript("""
+                CREATE TABLE projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                    instructions TEXT NOT NULL DEFAULT '', kb_scope TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE conversations (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, project_id TEXT
+                );
+            """)
+            db.execute("INSERT INTO projects VALUES (?,?,?,?,?,?)",
+                       ("p-north", "Север", "", "North", "now", "now"))
+            db.execute("INSERT INTO conversations VALUES (?,?,?,?,?)",
+                       ("c-north", "Чат Севера", "now", "now", "p-north"))
+        tools = ToolBox(self.store, self.settings, vault=vault)
+        listed = tools.run("list_knowledge_conflicts", {}, "c-north")
+        self.assertEqual(listed["status"], "done")
+        self.assertEqual(len(listed["result"]["cases"]), 1)
+        self.assertEqual(listed["result"]["cases"][0]["scope"]["project_id"], "p-north")
+
+        conflict_id = listed["result"]["cases"][0]["conflict_id"]
+        pending = tools.run("decide_knowledge_conflict",
+                            {"conflict_id": conflict_id, "decision": "ACCEPT_LEFT",
+                             "note": "Проверено владельцем"}, "c-north")
+        self.assertEqual(pending["status"], "pending")
+        self.assertEqual(vault.list_conflict_cases()[0]["resolution"], "UNRESOLVED")
+        completed = tools.decide(pending["action"]["id"], approve=True)
+        self.assertEqual(completed["status"], "done")
+        self.assertEqual(vault.list_conflict_cases()[0]["resolution"], "ACCEPT_LEFT")
 
     def test_tools_search_and_open_documents(self):
         vault = KnowledgeVault(self.store, self.settings, self.secrets)

@@ -201,6 +201,14 @@ class ToolBox:
         self.add("calculate", "Точно вычислить арифметическое выражение. Используй для любых расчётов вместо счёта в уме.",
                  _schema({"expression": {**text, "description": "Например (1250*3+400)/7"}}, ["expression"]), "safe",
                  lambda a: {"result": calculate(a.get("expression", ""))})
+        self.add("prepare_task_plan",
+                 "Подготовить read-only контекст для решения сложной многошаговой задачи: цель, ограничения, подходящие утверждённые навыки и релевантные знания текущего проекта. Используй перед выполнением нетривиальной задачи. Это не готовый план и не выполнение действий: самостоятельно синтезируй последовательность, критерии успеха, риски и недостающие данные. Не выдумывай контекст.",
+                 _schema({"query": {**text, "description": "Цель пользователя или суть задачи"},
+                          "constraints": {"type": "array", "items": text, "maxItems": 12,
+                                          "description": "Явно заданные ограничения пользователя"},
+                          "context": {"type": "object", "description": "Только явно известные условия: версия, система, среда, дата и т.п.",
+                                      "additionalProperties": {"type": ["string", "number", "boolean"]}}},
+                         ["query"]), "safe", self._prepare_task_plan)
         self.add("create_plan", "Сохранить задачу или план в список планов пользователя.",
                  _schema({"title": text, "details": text}, ["title"]), "safe", self._create_plan)
         self.add("list_plans", "Показать сохранённые планы и задачи пользователя.", _schema({}, []), "safe",
@@ -252,6 +260,43 @@ class ToolBox:
                  _schema({"path": {**text, "description": "Путь документа из результатов поиска или часть названия"},
                           "section": {**text, "description": "Необязательно: часть заголовка раздела"}}, ["path"]),
                  "safe", self._kb_document)
+        claim_item = {"type": "object", "properties": {
+            "source_heading": text, "evidence": text, "subject_key": text, "predicate": text,
+            "value": {}, "conditions": {"type": ["object", "string", "null"]},
+            "scope": {"type": "object"}, "valid_from": text, "valid_until": text, "authority": text
+        }, "required": ["source_heading", "evidence", "subject_key", "predicate", "value"]}
+        self.add("save_knowledge_claims",
+                 "Сохранить извлечённые из документа структурированные утверждения. Каждое утверждение обязано содержать точную цитату evidence из указанного документа и заголовок раздела. Используй после чтения документа; не додумывай отсутствующие факты. Изменение требует подтверждения пользователя.",
+                 _schema({"source_path": text, "claims": {"type": "array", "items": claim_item,
+                          "minItems": 1, "maxItems": 100}}, ["source_path", "claims"]), "confirm",
+                 self._kb_save_claims,
+                 lambda a: f"Сохранить {len(a.get('claims') or [])} утверждений из {a.get('source_path', '')}")
+        self.add("list_knowledge_claims",
+                 "Показать структурированные утверждения, ранее извлечённые из базы знаний. Используй для анализа знаний и проверки связей.",
+                 _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 100}}, []), "safe",
+                 self._kb_list_claims)
+        self.add("prepare_knowledge_synthesis",
+                 "Подготовить read-only пакет для ответа на сложный вопрос по нескольким источникам. Передавай context только с условиями, явно указанными пользователем в текущем запросе/разговоре или закреплёнными в настройках текущего проекта; не угадывай отсутствующие значения. Поле project_id определяется приложением и не принимается из context. Инструмент проверяет применимость утверждений, не генерирует окончательный вывод и ничего не сохраняет.",
+                 _schema({"query": text,
+                          "context": {"type": "object", "description": "Явно известный контекст запроса: system, version, environment, process, region, channel, as_of и другие ключи условий из источников. Не заполняй предположениями.",
+                                      "additionalProperties": {"type": ["string", "number", "boolean"]}},
+                          "limit": {"type": "integer", "minimum": 1, "maximum": 12}}, ["query"]), "safe",
+                 self._kb_prepare_synthesis)
+        self.add("get_knowledge_map",
+                 "Построить read-only карту базы знаний: документы, сохранённые утверждения, подтверждённые источниками связи, общие темы, противоречия и пробелы. SAME_SUBJECT означает только общий ключ, не согласие значений. Учитывай область текущего проекта.",
+                 _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 200}}, []), "safe",
+                 self._kb_knowledge_map)
+        self.add("list_knowledge_conflicts",
+                 "Показать сохранённые противоречия между утверждениями базы знаний. Используй, когда источники расходятся; не выбирай победителя автоматически.",
+                 _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 50}}, []), "safe",
+                 self._kb_conflicts)
+        self.add("decide_knowledge_conflict",
+                 "Зафиксировать явное решение владельца по конфликту знаний. Никогда не решай самостоятельно: сначала покажи источники и попроси пользователя выбрать. Решение требует подтверждения.",
+                 _schema({"conflict_id": text,
+                          "decision": {"type": "string", "enum": ["ACCEPT_LEFT", "ACCEPT_RIGHT", "KEEP_BOTH", "MARK_NOT_COMPARABLE", "DEFER"]},
+                          "note": {**text, "description": "Обоснование решения (необязательно)"}}, ["conflict_id", "decision"]), "confirm",
+                 self._kb_decide_conflict,
+                 lambda a: f"Зафиксировать решение {a.get('decision')} для конфликта {a.get('conflict_id')}")
         self.add("update_knowledge_base",
                  "Дополнить или исправить инструкцию в базе знаний пользователя (сохраняется в его репозиторий/папку). "
                  "Используй, когда пользователь поправил тебя или научил новому правилу и согласен закрепить это в инструкции. "
@@ -381,6 +426,131 @@ class ToolBox:
                                            "через read_knowledge_document по пути:", "documents": documents}
         return {"results": [{"path": f["path"], "section": f["heading"], "text": f["content"][:1500]} for f in found]}
 
+    def _kb_save_claims(self, args: dict) -> dict:
+        if self.vault is None:
+            raise ToolError("База знаний не подключена")
+        from .kb import KnowledgeBaseError
+        try:
+            source_path = str(args.get("source_path") or "")
+            project_scope = str(args.get("_project_scope") or "").strip().strip("/")
+            if project_scope and not source_path.startswith(project_scope + "/"):
+                raise ToolError("Источник находится за пределами базы знаний текущего проекта")
+            return self.vault.save_claims(
+                source_path,
+                args.get("claims") if isinstance(args.get("claims"), list) else [],
+                project_id=str(args.get("_project_id") or "") or None,
+            )
+        except KnowledgeBaseError as error:
+            raise ToolError(str(error)) from None
+
+    def _kb_list_claims(self, args: dict, conversation_id: str = "") -> dict:
+        if self.vault is None:
+            raise ToolError("База знаний не подключена")
+        project_id = None
+        if conversation_id:
+            try:
+                with self.store._session() as db:
+                    row = db.execute("SELECT p.id FROM conversations c LEFT JOIN projects p ON p.id=c.project_id WHERE c.id=?",
+                                     (conversation_id,)).fetchone()
+                project_id = row["id"] if row else None
+            except sqlite3.OperationalError:
+                pass
+        claims = self.vault.list_claims(project_id=project_id, limit=max(1, min(int(args.get("limit") or 30), 100)))
+        return {"count": len(claims), "claims": claims}
+
+    def _kb_prepare_synthesis(self, args: dict, conversation_id: str = "") -> dict:
+        from .kb import KnowledgeBaseError
+        if self.vault is None:
+            raise ToolError("База знаний не подключена")
+        project_id = None
+        source_prefix = None
+        if conversation_id:
+            try:
+                with self.store._session() as db:
+                    row = db.execute(
+                        "SELECT p.id AS project_id, p.kb_scope FROM conversations c "
+                        "LEFT JOIN projects p ON p.id=c.project_id WHERE c.id=?", (conversation_id,)
+                    ).fetchone()
+                if row:
+                    project_id = row["project_id"]
+                    source_prefix = row["kb_scope"]
+            except sqlite3.OperationalError:
+                pass
+        raw_context = args.get("context") if isinstance(args.get("context"), dict) else {}
+        # The model cannot select or override project scope through tool arguments.
+        context = {key: value for key, value in raw_context.items()
+                   if str(key).strip().casefold() != "project_id"}
+        try:
+            return self.vault.prepare_synthesis(
+                query=str(args.get("query") or ""),
+                project_id=project_id,
+                source_prefix=source_prefix,
+                limit=max(1, min(int(args.get("limit") or 8), 12)),
+                context=context,
+            )
+        except KnowledgeBaseError as error:
+            raise ToolError(str(error)) from None
+
+    def _kb_knowledge_map(self, args: dict, conversation_id: str = "") -> dict:
+        if self.vault is None:
+            raise ToolError("База знаний не подключена")
+        project_id = None
+        source_prefix = None
+        if conversation_id:
+            try:
+                with self.store._session() as db:
+                    row = db.execute(
+                        "SELECT p.id AS project_id, p.kb_scope FROM conversations c "
+                        "LEFT JOIN projects p ON p.id=c.project_id WHERE c.id=?", (conversation_id,)
+                    ).fetchone()
+                if row:
+                    project_id = row["project_id"]
+                    source_prefix = row["kb_scope"]
+            except sqlite3.OperationalError:
+                pass
+        result = self.vault.knowledge_map(
+            project_id=project_id, source_prefix=source_prefix,
+            limit=max(1, min(int(args.get("limit") or 100), 200)),
+        )
+        return result
+
+    def _kb_conflicts(self, args: dict, conversation_id: str = "") -> dict:
+        if self.vault is None:
+            raise ToolError("База знаний не подключена")
+        limit = max(1, min(int(args.get("limit") or 20), 50))
+        cases = self.vault.list_conflict_cases(limit=limit)
+        project_id = None
+        if conversation_id:
+            try:
+                with self.store._session() as db:
+                    row = db.execute("SELECT project_id FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+                project_id = row["project_id"] if row else None
+            except sqlite3.OperationalError:
+                project_id = None
+        if project_id:
+            cases = [case for case in cases if case.get("scope", {}).get("project_id") == project_id]
+        return {"count": len(cases), "cases": cases,
+                "note": "Конфликты не разрешаются автоматически. Для решения покажи пользователю обе стороны и запроси явный выбор."}
+
+    def _kb_decide_conflict(self, args: dict) -> dict:
+        if self.vault is None:
+            raise ToolError("База знаний не подключена")
+        project_id = args.get("_project_id")
+        if project_id:
+            case = next((item for item in self.vault.list_conflict_cases(200)
+                         if item["conflict_id"] == str(args.get("conflict_id") or "")), None)
+            if case is None or case.get("scope", {}).get("project_id") != project_id:
+                raise ToolError("Конфликт находится за пределами текущего проекта")
+        from .kb import KnowledgeBaseError
+        try:
+            return self.vault.decide_conflict_case(
+                str(args.get("conflict_id") or ""),
+                str(args.get("decision") or ""),
+                str(args.get("note") or ""),
+            )
+        except KnowledgeBaseError as error:
+            raise ToolError(str(error)) from None
+
     def _kb_update(self, args: dict) -> dict:
         if self.vault is None:
             raise ToolError("База знаний не подключена")
@@ -424,6 +594,49 @@ class ToolBox:
         return {"results": results[:10], "shop_search_links": links,
                 "note": "Если карточки не найдены, предложи пользователю ссылку на поиск в магазине."}
 
+
+    def _prepare_task_plan(self, args: dict, conversation_id: str = "") -> dict:
+        """Gather grounded planning context without saving or executing anything."""
+        goal = str(args.get("query") or "").strip()
+        if not goal or len(goal) > 2000:
+            raise ToolError("Укажите цель задачи (до 2000 символов)")
+        constraints = args.get("constraints")
+        if not isinstance(constraints, list):
+            constraints = []
+        constraints = [str(item).strip()[:300] for item in constraints[:12]
+                       if isinstance(item, (str, int, float)) and str(item).strip()]
+        context = args.get("context") if isinstance(args.get("context"), dict) else {}
+        skills = []
+        if self.skills is not None:
+            try:
+                skills = self.skills.matching(goal + " " + " ".join(constraints), limit=3)
+            except Exception:
+                skills = []
+        knowledge = {"status": "NOT_CONNECTED",
+                     "note": "База знаний не подключена; не делай выводов о наличии или отсутствии правил."}
+        if self.vault is not None:
+            try:
+                knowledge_query = " ".join([goal, *constraints])[:3000]
+                knowledge = self._kb_prepare_synthesis(
+                    {"query": knowledge_query, "context": context, "limit": 8}, conversation_id)
+                knowledge = {"status": "READY", "packet": knowledge}
+            except Exception as error:
+                knowledge = {"status": "UNAVAILABLE", "note": str(error)[:240]}
+        return {
+            "goal": goal,
+            "user_constraints": constraints,
+            "relevant_approved_skills": skills,
+            "knowledge_context": knowledge,
+            "planning_contract": [
+                "Разбей цель на минимально необходимые проверяемые этапы.",
+                "Для каждого этапа укажи ожидаемый результат и способ проверки.",
+                "Отделяй подтверждённые сведения от выводов и гипотез.",
+                "Перечисли блокеры и неизвестные условия; задай один вопрос только если без ответа нельзя безопасно продолжить.",
+                "Не выполняй необратимые действия без предусмотренного подтверждения пользователя.",
+                "После действий проверь результат по исходной цели и сообщи, что DONE и NOT DONE."
+            ],
+            "side_effects": "NONE: только чтение контекста; план не сохранён, внешние действия не выполнялись."
+        }
 
     def _create_plan(self, args: dict) -> dict:
         title = str(args.get("title") or "").strip()[:200]
@@ -531,11 +744,41 @@ class ToolBox:
                     result = self._kb_search(args, conversation_id)
                 elif name == "read_knowledge_document":
                     result = self._kb_document(args, conversation_id)
+                elif name == "list_knowledge_conflicts":
+                    result = self._kb_conflicts(args, conversation_id)
+                elif name == "list_knowledge_claims":
+                    result = self._kb_list_claims(args, conversation_id)
+                elif name == "get_knowledge_map":
+                    result = self._kb_knowledge_map(args, conversation_id)
+                elif name == "prepare_knowledge_synthesis":
+                    result = self._kb_prepare_synthesis(args, conversation_id)
+                elif name == "prepare_task_plan":
+                    result = self._prepare_task_plan(args, conversation_id)
                 else:
                     result = tool["handler"](args)
                 return {"status": "done", "result": result}
             except Exception as error:  # surfaced to the model, never crashes the chat
                 return {"status": "error", "error": str(getattr(error, "code", "") or error)[:300]}
+        if name == "save_knowledge_claims" and conversation_id:
+            try:
+                with self.store._session() as db:
+                    project = db.execute(
+                        "SELECT p.id AS project_id, p.kb_scope FROM conversations c "
+                        "LEFT JOIN projects p ON p.id=c.project_id WHERE c.id=?", (conversation_id,)
+                    ).fetchone()
+                if project and project["project_id"]:
+                    args["_project_id"] = project["project_id"]
+                    args["_project_scope"] = str(project["kb_scope"] or "").strip().strip("/")
+            except sqlite3.OperationalError:
+                pass
+        if name == "decide_knowledge_conflict" and conversation_id:
+            try:
+                with self.store._session() as db:
+                    project = db.execute("SELECT project_id FROM conversations WHERE id=?", (conversation_id,)).fetchone()
+                if project and project["project_id"]:
+                    args["_project_id"] = project["project_id"]
+            except sqlite3.OperationalError:
+                pass
         action = {"id": str(uuid.uuid4()), "conversation_id": conversation_id, "message_id": None,
                   "tool": name, "arguments": json.dumps(args, ensure_ascii=False)[:200_000],
                   "summary": tool["summary"](args)[:300], "status": "pending" if tool["risk"] == "confirm" else "ui",

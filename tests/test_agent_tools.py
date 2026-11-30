@@ -83,6 +83,39 @@ class Base(unittest.TestCase):
 
 
 class ToolTests(Base):
+    def test_synthesis_tool_accepts_context_but_keeps_project_scope_app_owned(self):
+        class CaptureVault:
+            def prepare_synthesis(self, **kwargs):
+                return kwargs
+
+        with self.store._session() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '',
+                    kb_scope TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '',
+                    project_id TEXT
+                );
+            """)
+            db.execute("INSERT OR REPLACE INTO projects(id,name,kb_scope) VALUES (?,?,?)",
+                       ("project-north", "Север", "North"))
+            db.execute("INSERT OR REPLACE INTO conversations(id,title,project_id) VALUES (?,?,?)",
+                       ("conversation-north", "Тест", "project-north"))
+        self.toolbox.vault = CaptureVault()
+        result = self.toolbox._kb_prepare_synthesis(
+            {"query": "правило", "context": {"project_id": "project-south", "version": "2.0"}},
+            "conversation-north")
+        self.assertEqual(result["project_id"], "project-north")
+        self.assertEqual(result["source_prefix"], "North")
+        self.assertEqual(result["context"]["project_id"], "project-south")
+        spec = next(item["function"] for item in self.toolbox.specs()
+                    if item["function"]["name"] == "prepare_knowledge_synthesis")
+        self.assertIn("context", spec["parameters"]["properties"])
+
     def test_calculate_is_exact_and_safe(self):
         self.assertEqual(calculate("(1250*3+400)/2"), 2075)
         self.assertEqual(calculate("2^10"), 1024)
@@ -103,6 +136,60 @@ class ToolTests(Base):
             ws.write("run.exe", "x")
         with self.assertRaises(ToolError):
             ws.set_root(str(Path.home()))
+
+    def test_prepare_task_plan_combines_goal_constraints_skills_and_readonly_knowledge(self):
+        class CaptureVault:
+            def prepare_synthesis(self, **kwargs):
+                return {"query": kwargs["query"], "context": kwargs["context"],
+                        "project_id": kwargs["project_id"], "source_prefix": kwargs["source_prefix"],
+                        "documents": []}
+
+        self.toolbox.vault = CaptureVault()
+        with self.store._session() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, instructions TEXT NOT NULL DEFAULT '',
+                    kb_scope TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, project_id TEXT
+                );
+            """)
+            db.execute("INSERT OR REPLACE INTO projects(id,name,kb_scope,created_at,updated_at) VALUES (?,?,?,?,?)",
+                       ("project-north", "Север", "North", "now", "now"))
+            db.execute("INSERT OR REPLACE INTO conversations(id,title,created_at,updated_at,project_id) VALUES (?,?,?,?,?)",
+                       ("conversation-plan", "Тест", "now", "now", "project-north"))
+        self.toolbox.run("learn_skill", {
+            "title": "Проверка отчётов",
+            "when": "анализ отчёта таблица",
+            "steps": "1. Сверить заголовки. 2. Проверить итоговые суммы."
+        }, "conversation-plan")
+        result = self.toolbox.run("prepare_task_plan", {
+            "query": "Анализ отчёта таблица: найти ошибки",
+            "constraints": ["Не менять исходный файл", "Показать найденные расхождения"],
+            "context": {"project_id": "project-south", "system": "inventory", "version": "2.0"}
+        }, "conversation-plan")
+        self.assertEqual(result["status"], "done")
+        plan = result["result"]
+        self.assertEqual(plan["goal"], "Анализ отчёта таблица: найти ошибки")
+        self.assertEqual(plan["user_constraints"], [
+            "Не менять исходный файл", "Показать найденные расхождения"])
+        self.assertEqual(plan["knowledge_context"]["status"], "READY")
+        self.assertIn("Не менять исходный файл", plan["knowledge_context"]["packet"]["query"])
+        self.assertEqual(plan["knowledge_context"]["packet"]["context"]["version"], "2.0")
+        self.assertEqual(plan["knowledge_context"]["packet"]["project_id"], "project-north")
+        self.assertEqual(plan["knowledge_context"]["packet"]["source_prefix"], "North")
+        self.assertNotIn("project_id", plan["knowledge_context"]["packet"]["context"])
+        self.assertTrue(plan["planning_contract"])
+        self.assertEqual(plan["side_effects"], "NONE: только чтение контекста; план не сохранён, внешние действия не выполнялись.")
+        self.assertTrue(any(skill["title"] == "Проверка отчётов"
+                            for skill in plan["relevant_approved_skills"]))
+
+    def test_prepare_task_plan_rejects_empty_or_oversized_goal(self):
+        for query in ("", "x" * 2001):
+            result = self.toolbox.run("prepare_task_plan", {"query": query}, "c")
+            self.assertEqual(result["status"], "error")
 
     def test_safe_tools_run_and_confirm_tools_wait(self):
         done = self.toolbox.run("calculate", {"expression": "2+2"}, "c")
