@@ -125,6 +125,24 @@ class KnowledgeVault:
                 CREATE TABLE IF NOT EXISTS kb_vectors (chunk INTEGER PRIMARY KEY, vector BLOB NOT NULL);
                 CREATE VIRTUAL TABLE IF NOT EXISTS kb_chunks USING fts5(
                     path UNINDEXED, heading, content, tokenize='unicode61 remove_diacritics 2');
+                CREATE TABLE IF NOT EXISTS kb_claims (
+                    claim_id TEXT PRIMARY KEY,
+                    source_id TEXT NOT NULL,
+                    source_heading TEXT NOT NULL,
+                    evidence TEXT NOT NULL,
+                    subject_key TEXT NOT NULL,
+                    predicate TEXT NOT NULL,
+                    value_json TEXT NOT NULL,
+                    conditions_json TEXT NOT NULL,
+                    scope_json TEXT NOT NULL,
+                    valid_from TEXT,
+                    valid_until TEXT,
+                    authority TEXT NOT NULL DEFAULT 'unknown',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_kb_claims_source ON kb_claims(source_id);
+                CREATE INDEX IF NOT EXISTS idx_kb_claims_subject ON kb_claims(subject_key);
                 CREATE TABLE IF NOT EXISTS kb_conflicts (
                     conflict_id TEXT PRIMARY KEY,
                     fingerprint TEXT NOT NULL UNIQUE,
@@ -284,6 +302,86 @@ class KnowledgeVault:
                 self._save_conflict_case(case, fingerprint)
                 conflicts.append(case)
         return {"relations": relations, "conflicts": conflicts}
+
+    def save_claims(self, source_path: str, claims: list[dict], project_id: str | None = None) -> dict:
+        """Persist extracted claims only when every claim is traceable to indexed source text."""
+        source_path = str(source_path or "").strip()
+        if not source_path or not isinstance(claims, list) or not claims or len(claims) > 100:
+            raise KnowledgeBaseError("Укажите источник и от 1 до 100 утверждений")
+        with self.store._session() as db:
+            source = db.execute("SELECT body FROM kb_docs WHERE path=?", (source_path,)).fetchone()
+            if source is None:
+                raise KnowledgeBaseError("Источник отсутствует в текущем индексе базы знаний")
+            body = source["body"]
+            normalized = []
+            for item in claims:
+                if not isinstance(item, dict):
+                    raise KnowledgeBaseError("Каждое утверждение должно быть объектом")
+                heading = str(item.get("source_heading") or "").strip()[:300]
+                evidence = str(item.get("evidence") or "").strip()[:2000]
+                subject = str(item.get("subject_key") or "").strip()[:300]
+                predicate = str(item.get("predicate") or "").strip()[:120]
+                if not heading or not evidence or evidence not in body or not subject or not predicate or "value" not in item:
+                    raise KnowledgeBaseError("Утверждение отклонено: нужны заголовок, точная цитата из источника, объект, признак и значение")
+                if not any(heading.casefold() in h.casefold() for h, _ in split_sections(body, Path(source_path).stem)):
+                    raise KnowledgeBaseError("Заголовок утверждения не найден в исходном документе")
+                scope = item.get("scope") if isinstance(item.get("scope"), dict) else {}
+                if project_id:
+                    supplied = scope.get("project_id")
+                    if supplied not in (None, "", project_id):
+                        raise KnowledgeBaseError("Утверждение относится к другому проекту")
+                    scope = {**scope, "project_id": project_id}
+                identity = {"source": source_path, "heading": heading, "evidence": evidence,
+                            "subject": subject, "predicate": predicate, "value": item.get("value"), "scope": scope}
+                claim_id = "claim-" + hashlib.sha256(
+                    json.dumps(identity, ensure_ascii=False, sort_keys=True, default=str).encode()
+                ).hexdigest()[:24]
+                normalized.append({
+                    "claim_id": claim_id, "source_id": source_path, "source_heading": heading,
+                    "evidence": evidence, "subject_key": subject, "predicate": predicate,
+                    "value": item.get("value"), "conditions": item.get("conditions"),
+                    "scope": scope, "valid_from": item.get("valid_from"),
+                    "valid_until": item.get("valid_until"), "authority": str(item.get("authority") or "unknown")[:80],
+                })
+            now = _now()
+            for claim in normalized:
+                db.execute(
+                    """INSERT INTO kb_claims
+                    (claim_id,source_id,source_heading,evidence,subject_key,predicate,value_json,
+                     conditions_json,scope_json,valid_from,valid_until,authority,created_at,updated_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(claim_id) DO UPDATE SET
+                    source_heading=excluded.source_heading,evidence=excluded.evidence,
+                    value_json=excluded.value_json,conditions_json=excluded.conditions_json,
+                    scope_json=excluded.scope_json,valid_from=excluded.valid_from,
+                    valid_until=excluded.valid_until,authority=excluded.authority,updated_at=excluded.updated_at""",
+                    (claim["claim_id"], claim["source_id"], claim["source_heading"], claim["evidence"],
+                     claim["subject_key"], claim["predicate"], json.dumps(claim["value"], ensure_ascii=False),
+                     json.dumps(claim["conditions"], ensure_ascii=False), json.dumps(claim["scope"], ensure_ascii=False, sort_keys=True),
+                     claim["valid_from"], claim["valid_until"], claim["authority"], now, now))
+        # Reconcile claims in the same project scope only; source documents remain untouched.
+        existing = self.list_claims(project_id=project_id, limit=200)
+        reconciliation = self.reconcile_claims(existing)
+        return {"saved": len(normalized), "claims": normalized, "reconciliation": reconciliation}
+
+    def list_claims(self, project_id: str | None = None, limit: int = 200) -> list[dict]:
+        limit = max(1, min(int(limit), 500))
+        with self.store._session() as db:
+            rows = db.execute("SELECT * FROM kb_claims ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()
+        claims = []
+        for row in rows:
+            scope = json.loads(row["scope_json"])
+            if project_id and scope.get("project_id") != project_id:
+                continue
+            claims.append({
+                "claim_id": row["claim_id"], "source_id": row["source_id"],
+                "source_heading": row["source_heading"], "evidence": row["evidence"],
+                "subject_key": row["subject_key"], "predicate": row["predicate"],
+                "value": json.loads(row["value_json"]), "conditions": json.loads(row["conditions_json"]),
+                "scope": scope, "valid_from": row["valid_from"], "valid_until": row["valid_until"],
+                "authority": row["authority"],
+            })
+        return claims
 
     def _save_conflict_case(self, case: dict, fingerprint: str) -> None:
         now = _now()
