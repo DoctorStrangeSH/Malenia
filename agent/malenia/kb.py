@@ -423,7 +423,7 @@ class KnowledgeVault:
             if claim["source_id"] in source_paths:
                 edges.append({"from": node_id, "to": "source:" + claim["source_id"],
                               "relation": "SUPPORTED_BY", "evidence": claim["evidence"][:500]})
-            key = (claim["subject_key"], claim["scope"].get("project_id", ""))
+            key = (claim["subject_key"], json.dumps(claim["scope"], ensure_ascii=False, sort_keys=True))
             by_subject.setdefault(key, []).append(node_id)
         # Shared subject is a navigational grouping, not a claim that values agree.
         for (subject, _scope), node_ids in by_subject.items():
