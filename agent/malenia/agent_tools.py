@@ -476,13 +476,17 @@ class ToolBox:
                     source_prefix = row["kb_scope"]
             except sqlite3.OperationalError:
                 pass
+        raw_context = args.get("context") if isinstance(args.get("context"), dict) else {}
+        # The model cannot select or override project scope through tool arguments.
+        context = {key: value for key, value in raw_context.items()
+                   if str(key).strip().casefold() != "project_id"}
         try:
             return self.vault.prepare_synthesis(
                 query=str(args.get("query") or ""),
                 project_id=project_id,
                 source_prefix=source_prefix,
                 limit=max(1, min(int(args.get("limit") or 8), 12)),
-                context=args.get("context") if isinstance(args.get("context"), dict) else {},
+                context=context,
             )
         except KnowledgeBaseError as error:
             raise ToolError(str(error)) from None
