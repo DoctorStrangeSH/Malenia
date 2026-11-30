@@ -7,6 +7,7 @@ import zipfile
 from pathlib import Path
 
 from malenia.agent_tools import ToolBox, ToolError, calculate, spreadsheet_id
+from malenia.kb import KnowledgeBaseError
 from malenia.assistant import Assistant
 from malenia.attachments import AttachmentError, docx_text, extract_text, pdf_text, prepare, xlsx_text
 from malenia.providers import ChatResult, ModelRouter
@@ -83,6 +84,39 @@ class Base(unittest.TestCase):
 
 
 class ToolTests(Base):
+    def test_synthesis_tool_accepts_context_but_keeps_project_scope_app_owned(self):
+        class CaptureVault:
+            def prepare_synthesis(self, **kwargs):
+                return kwargs
+
+        with self.store._session() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '',
+                    kb_scope TEXT NOT NULL DEFAULT '', instructions TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL DEFAULT '',
+                    project_id TEXT
+                );
+            """)
+            db.execute("INSERT OR REPLACE INTO projects(id,name,kb_scope) VALUES (?,?,?)",
+                       ("project-north", "Север", "North"))
+            db.execute("INSERT OR REPLACE INTO conversations(id,title,project_id) VALUES (?,?,?)",
+                       ("conversation-north", "Тест", "project-north"))
+        self.toolbox.vault = CaptureVault()
+        result = self.toolbox._kb_prepare_synthesis(
+            {"query": "правило", "context": {"project_id": "project-south", "version": "2.0"}},
+            "conversation-north")
+        self.assertEqual(result["project_id"], "project-north")
+        self.assertEqual(result["source_prefix"], "North")
+        self.assertEqual(result["context"]["project_id"], "project-south")
+        spec = next(item["function"] for item in self.toolbox.specs()
+                    if item["function"]["name"] == "prepare_knowledge_synthesis")
+        self.assertIn("context", spec["parameters"]["properties"])
+
     def test_calculate_is_exact_and_safe(self):
         self.assertEqual(calculate("(1250*3+400)/2"), 2075)
         self.assertEqual(calculate("2^10"), 1024)
