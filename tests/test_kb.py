@@ -286,6 +286,50 @@ class KnowledgeVaultTests(unittest.TestCase):
         with self.assertRaises(KnowledgeBaseError):
             vault.sync()
 
+    def test_conflict_review_tool_is_project_scoped_and_decision_requires_confirmation(self):
+        vault = KnowledgeVault(self.store, self.settings, self.secrets)
+        vault.reconcile_claims([
+            {"claim_id": "north-a", "source_id": "North/spec.md", "subject_key": "group.max",
+             "predicate": "max", "value": 12, "scope": {"project_id": "p-north"}},
+            {"claim_id": "north-b", "source_id": "North/note.md", "subject_key": "group.max",
+             "predicate": "max", "value": 20, "scope": {"project_id": "p-north"}},
+            {"claim_id": "south-a", "source_id": "South/spec.md", "subject_key": "group.max",
+             "predicate": "max", "value": 8, "scope": {"project_id": "p-south"}},
+            {"claim_id": "south-b", "source_id": "South/note.md", "subject_key": "group.max",
+             "predicate": "max", "value": 16, "scope": {"project_id": "p-south"}},
+        ])
+        with self.store._session() as db:
+            db.executescript("""
+                CREATE TABLE projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL,
+                    instructions TEXT NOT NULL DEFAULT '', kb_scope TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE conversations (
+                    id TEXT PRIMARY KEY, title TEXT NOT NULL,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, project_id TEXT
+                );
+            """)
+            db.execute("INSERT INTO projects VALUES (?,?,?,?,?,?)",
+                       ("p-north", "Север", "", "North", "now", "now"))
+            db.execute("INSERT INTO conversations VALUES (?,?,?,?,?)",
+                       ("c-north", "Чат Севера", "now", "now", "p-north"))
+        tools = ToolBox(self.store, self.settings, vault=vault)
+        listed = tools.run("list_knowledge_conflicts", {}, "c-north")
+        self.assertEqual(listed["status"], "done")
+        self.assertEqual(len(listed["result"]["cases"]), 1)
+        self.assertEqual(listed["result"]["cases"][0]["scope"]["project_id"], "p-north")
+
+        conflict_id = listed["result"]["cases"][0]["conflict_id"]
+        pending = tools.run("decide_knowledge_conflict",
+                            {"conflict_id": conflict_id, "decision": "ACCEPT_LEFT",
+                             "note": "Проверено владельцем"}, "c-north")
+        self.assertEqual(pending["status"], "pending")
+        self.assertEqual(vault.list_conflict_cases()[0]["resolution"], "UNRESOLVED")
+        completed = tools.decide(pending["action"]["id"], approve=True)
+        self.assertEqual(completed["status"], "done")
+        self.assertEqual(vault.list_conflict_cases()[0]["resolution"], "ACCEPT_LEFT")
+
     def test_tools_search_and_open_documents(self):
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         vault.configure({"folder": str(self.folder)})
