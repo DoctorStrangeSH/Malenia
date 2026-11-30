@@ -193,11 +193,17 @@ class KnowledgeVaultTests(unittest.TestCase):
             "authority": "approved",
         }], project_id="p-north")
         before = vault.list_claims(project_id="p-north")
-        packet = vault.prepare_synthesis("логистике номер", project_id="p-north", source_prefix="North")
+        packet = vault.prepare_synthesis(
+            "логистике номер", project_id="p-north", source_prefix="North",
+            context={"project_id": "p-south", "system": "inventory", "version": "2.0"})
         after = vault.list_claims(project_id="p-north")
         self.assertEqual(before, after)
         self.assertTrue(packet["read_only"])
         self.assertEqual(packet["scope"]["project_id"], "p-north")
+        self.assertEqual(packet["context_used"]["project_id"], "p-north")
+        self.assertEqual(packet["context_used"]["version"], "2.0")
+        self.assertEqual(packet["claims"][0]["applicability_assessment"]["status"],
+                         "APPLICABLE_IN_PROVIDED_CONTEXT")
         self.assertTrue(packet["documents"])
         self.assertTrue(all(item["path"].startswith("North/") for item in packet["documents"]))
         self.assertEqual(len(packet["claims"]), 1)
