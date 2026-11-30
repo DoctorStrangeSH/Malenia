@@ -239,6 +239,13 @@ class KnowledgeVaultTests(unittest.TestCase):
             claim, {"project_id": "north", "system": "planner", "version": "2.0",
                     "region": "DE", "channel": "web", "as_of": "2027-01-01"})
         self.assertEqual(expired["status"], "NOT_APPLICABLE")
+        unknown = vault.assess_claim_applicability({"scope": {}, "conditions": {}}, {})
+        self.assertEqual(unknown["status"], "INSUFFICIENT_CONTEXT")
+        malformed = vault.assess_claim_applicability(
+            {"scope": {"project_id": "north"}, "valid_from": "not-a-date"},
+            {"project_id": "north", "as_of": "2026-06-01"})
+        self.assertEqual(malformed["status"], "INSUFFICIENT_CONTEXT")
+        self.assertIn("VALIDITY:invalid_valid_from", malformed["missing"])
 
     def test_claim_relation_distinguishes_conditional_variants(self):
         base = {"claim_id": "a", "subject_key": "inventory.lookup", "predicate": "method",
