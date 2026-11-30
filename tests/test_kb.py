@@ -152,6 +152,12 @@ class KnowledgeVaultTests(unittest.TestCase):
         global_paths = [item["path"] for item in global_search["result"]["results"]]
         self.assertIn("South/RULE.md", global_paths)
 
+        graph = tools.run("get_knowledge_map", {}, "c-north")
+        self.assertEqual(graph["status"], "done")
+        graph_paths = [item["path"] for item in graph["result"]["nodes"]["sources"]]
+        self.assertEqual(graph_paths, ["North/RULE.md"])
+        self.assertNotIn("South/RULE.md", graph_paths)
+
     def test_crer_classifies_relations_without_guessing_winners(self):
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         base = {"claim_id": "a", "source_id": "spec-A", "subject_key": "group.max_members",
