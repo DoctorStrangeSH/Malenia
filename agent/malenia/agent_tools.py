@@ -334,7 +334,7 @@ class ToolBox:
             page["elements"] = "\n".join(lines[:120])
         return page
 
-    def _kb_search(self, args: dict) -> dict:
+    def _kb_search(self, args: dict, *, kb_scope: str | None = None) -> dict:
         if self.vault is None:
             raise ToolError("База знаний не подключена")
         info = self.vault.describe()
@@ -342,12 +342,15 @@ class ToolBox:
             raise ToolError("База знаний пуста: пользователь ещё не подключил её или не синхронизировал. Скажи ему прямо: "
                             "«Подключите базу знаний: Память → База знаний → репозиторий и токен → Сохранить и синхронизировать». "
                             "Не делай вид, что инструкции нет.")
-        found = self.vault.search(str(args.get("query") or "")[:500], 6)
+        from .kb import within_scope
+        found = self.vault.search(str(args.get("query") or "")[:500], 6, scope=kb_scope)
         if not found:
-            documents = [f"{item['title']} — {item['path']}" for item in info.get("items", [])[:60]]
-            return {"results": [], "note": "По этим словам ничего не найдено. Вот все документы базы — открой подходящий "
-                                           "через read_knowledge_document по пути:", "documents": documents}
-        return {"results": [{"path": f["path"], "section": f["heading"], "text": f["content"][:1500]} for f in found]}
+            documents = [f"{item['title']} — {item['path']}" for item in info.get("items", [])
+                         if within_scope(item["path"], kb_scope)][:60]
+            return {"results": [], "note": "По этим словам в доступной области ничего не найдено.",
+                    "documents": documents}
+        return {"results": [{"path": f["path"], "section": f["heading"],
+                             "status": f["status"], "text": f["content"][:1500]} for f in found]}
 
     def _kb_update(self, args: dict) -> dict:
         if self.vault is None:
@@ -360,12 +363,13 @@ class ToolBox:
         except KnowledgeBaseError as error:
             raise ToolError(str(error)) from None
 
-    def _kb_document(self, args: dict) -> dict:
+    def _kb_document(self, args: dict, *, kb_scope: str | None = None) -> dict:
         if self.vault is None:
             raise ToolError("База знаний не подключена")
         from .kb import KnowledgeBaseError
         try:
-            return self.vault.document(str(args.get("path") or "")[:300], (args.get("section") or None))
+            return self.vault.document(str(args.get("path") or "")[:300], (args.get("section") or None),
+                                       scope=kb_scope)
         except KnowledgeBaseError as error:
             raise ToolError(str(error)) from None
 
@@ -482,7 +486,7 @@ class ToolBox:
         return self._sheet_call(write)
 
     # ---- execution ------------------------------------------------------
-    def run(self, name: str, args: dict, conversation_id: str) -> dict:
+    def run(self, name: str, args: dict, conversation_id: str, *, kb_scope: str | None = None) -> dict:
         """Return {"status": done|pending|ui|error, ...}."""
         tool = self.tools.get(name)
         if tool is None:
@@ -491,6 +495,8 @@ class ToolBox:
             args = {}
         if tool["risk"] == "safe":
             try:
+                if name in ("search_knowledge_base", "read_knowledge_document"):
+                    return {"status": "done", "result": tool["handler"](args, kb_scope=kb_scope)}
                 return {"status": "done", "result": tool["handler"](args)}
             except Exception as error:  # surfaced to the model, never crashes the chat
                 return {"status": "error", "error": str(getattr(error, "code", "") or error)[:300]}

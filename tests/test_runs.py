@@ -166,6 +166,47 @@ if __name__ == "__main__":
 
 
 class ProjectAndSearchTests(RunBase):
+    def test_project_keeps_knowledge_scope_through_search_and_read(self):
+        from malenia.agent_tools import ToolBox
+        from malenia.kb import KnowledgeVault
+
+        vault = KnowledgeVault(self.store, self.settings)
+        root = Path(self.tmp.name) / "kb"
+        for folder, name, content in (
+            ("Work", "current", "---\nstatus: active\n---\n# Правила\nЗдесь проверено."),
+            ("Work", "draft", "---\nstatus: draft\n---\n# Правила\nНовая гипотеза."),
+            ("Work-extra", "other", "# Соседние правила\nПример другого проекта."),
+        ):
+            (root / folder).mkdir(parents=True, exist_ok=True)
+            (root / folder / f"{name}.md").write_text(content, "utf-8")
+        vault.configure({"folder": str(root)})
+        vault.sync()
+        assistant = self.assistant([
+            ChatResult("", tool_calls=[
+                {"id": "1", "name": "search_knowledge_base", "arguments": {"query": "Правила"}},
+                {"id": "2", "name": "search_knowledge_base", "arguments": {"query": "несуществующееслово"}},
+                {"id": "3", "name": "read_knowledge_document", "arguments": {"path": "Work-extra/other.md"}},
+            ]),
+            "В проекте есть действующая запись и черновик.",
+        ])
+        assistant.toolbox = ToolBox(self.store, self.settings, vault=vault)
+        project = assistant.save_project({"name": "Работа", "kb_scope": "Work/"})
+        reply = assistant.chat({"message": "Какие есть правила?", "project_id": project["id"], "private": True})
+        history = self.local.seen[-1]
+        system = history[0]["content"]
+        self.assertIn("Work/current.md", system)
+        self.assertNotIn("Work/draft.md", system)
+        tool_messages = [m["content"] for m in history if m["role"] == "tool"]
+        self.assertEqual(len(tool_messages), 3)
+        found, misses = map(json.loads, tool_messages[:2])
+        self.assertEqual({i["status"] for i in found["results"]}, {"active", "draft"})
+        self.assertTrue(misses["documents"])
+        self.assertIn("Документ не найден", tool_messages[2])
+        self.assertNotIn("Work-extra", "\n".join([system, *tool_messages]))
+        sources = reply["message"]["meta"]["knowledge"]
+        self.assertEqual({(item["path"], item["status"]) for item in sources},
+                         {("Work/current.md", "active"), ("Work/draft.md", "draft")})
+
     def test_projects_scope_instructions_and_search(self):
         assistant = self.assistant(["Готово", "Второй ответ"])
         project = assistant.save_project({"name": "Инвентаризация", "instructions": "Отвечай таблицей", "kb_scope": "05-Операционные-инструкции/"})

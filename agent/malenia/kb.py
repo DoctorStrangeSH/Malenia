@@ -104,6 +104,31 @@ def _fts_query(text: str) -> str:
     return " OR ".join(terms[:24])
 
 
+
+# Scope is a literal folder (or exact file), never an SQL LIKE expression.
+_SCOPE_SQL = "(? = '' OR d.path = ? OR instr(d.path, ? || '/') = 1)"
+_CONTEXT_STATUS_SQL = """(? = 0 OR lower(trim(coalesce(d.status, ''))) NOT IN
+    ('draft', 'deprecated', 'archived', 'test-only', 'test_only', 'on hold', 'on_hold', 'on-hold'))"""
+
+
+def _scope_path(scope: str | None) -> str:
+    return (scope or "").strip().rstrip("/")
+
+
+def _scope_params(scope: str | None) -> tuple[str, str, str]:
+    path = _scope_path(scope)
+    return path, path, path
+
+
+def within_scope(path: str, scope: str | None) -> bool:
+    root = _scope_path(scope)
+    return not root or path == root or path.startswith(root + "/")
+
+
+def _search_result(item, score):
+    return {"path": item["path"], "heading": item["heading"], "content": item["content"],
+            "status": item["status"], "score": score}
+
 class KnowledgeVault:
     def __init__(self, store: TaskStore, settings, secrets=None, opener=None, embedder=None):
         # embedder: object with embedding_model() -> str | None and embed(model, texts) -> vectors
@@ -386,7 +411,7 @@ class KnowledgeVault:
             # Meaning search is a bonus: keyword search keeps working.
             self.settings.set("kb.embed_model", None)
 
-    def _semantic(self, query: str, limit: int, scope: str | None) -> list[tuple[int, float]]:
+    def _semantic(self, query: str, limit: int, scope: str | None, context_only: bool) -> list[tuple[int, float]]:
         model = self.settings.get("kb.embed_model")
         if not model or self.embedder is None:
             return []
@@ -395,8 +420,10 @@ class KnowledgeVault:
         except Exception:
             return []
         with self.store._session() as db:
-            rows = db.execute("""SELECT v.chunk, v.vector FROM kb_vectors v JOIN kb_chunks c ON c.rowid = v.chunk
-                                 WHERE (? = '' OR c.path LIKE ?)""", (scope or "", (scope or "") + "%")).fetchall()
+            rows = db.execute(f"""SELECT v.chunk, v.vector FROM kb_vectors v
+                                 JOIN kb_chunks c ON c.rowid = v.chunk JOIN kb_docs d ON d.path = c.path
+                                 WHERE {_SCOPE_SQL} AND {_CONTEXT_STATUS_SQL}""",
+                              (*_scope_params(scope), context_only)).fetchall()
         scored = []
         for chunk, blob in rows:
             vector = array("f")
@@ -425,26 +452,29 @@ class KnowledgeVault:
         self._sync_thread.start()
 
     # ---- retrieval ------------------------------------------------------
-    def search(self, query: str, limit: int = 5, scope: str | None = None) -> list[dict]:
+    def search(self, query: str, limit: int = 5, scope: str | None = None,
+               *, context_only: bool = False) -> list[dict]:
         fts = _fts_query(query or "")
         if not fts:
             return []
         with self.store._session() as db:
             try:
                 rows = db.execute(
-                    """SELECT c.rowid AS chunk, c.path, c.heading, c.content, d.type, bm25(kb_chunks, 0, 2.0, 1.0) AS score
+                    f"""SELECT c.rowid AS chunk, c.path, c.heading, c.content, d.type, d.status,
+                               bm25(kb_chunks, 0, 2.0, 1.0) AS score
                        FROM kb_chunks c JOIN kb_docs d ON d.path = c.path
-                       WHERE kb_chunks MATCH ? AND (? = '' OR c.path LIKE ?) ORDER BY score LIMIT ?""",
-                    (fts, scope or "", (scope or "") + "%", limit * 3)).fetchall()
+                       WHERE kb_chunks MATCH ? AND {_SCOPE_SQL} AND {_CONTEXT_STATUS_SQL}
+                       ORDER BY score LIMIT ?""",
+                    (fts, *_scope_params(scope), context_only, limit * 3)).fetchall()
             except Exception:
                 rows = []
         keyword = [dict(r) for r in rows]
         for item in keyword:
             item["score"] -= 1.5 if (item["type"] or "").startswith("operational") else 0
         keyword.sort(key=lambda item: item["score"])
-        meaning = self._semantic(query, limit * 3, scope)
+        meaning = self._semantic(query, limit * 3, scope, context_only)
         if not meaning:
-            return [{k: item[k] for k in ("path", "heading", "content", "score")} for item in keyword[:limit]]
+            return [_search_result(item, item["score"]) for item in keyword[:limit]]
         # Reciprocal rank fusion of keyword and meaning results.
         fused: dict[int, float] = {}
         for rank, item in enumerate(keyword):
@@ -458,27 +488,33 @@ class KnowledgeVault:
             for chunk in best:
                 item = known.get(chunk)
                 if item is None:
-                    row = db.execute("SELECT path, heading, content FROM kb_chunks WHERE rowid = ?", (chunk,)).fetchone()
+                    row = db.execute(f"""SELECT c.path, c.heading, c.content, d.status FROM kb_chunks c
+                        JOIN kb_docs d ON d.path = c.path WHERE c.rowid = ?
+                        AND {_SCOPE_SQL} AND {_CONTEXT_STATUS_SQL}""",
+                                     (chunk, *_scope_params(scope), context_only)).fetchone()
                     if row is None:
                         continue
                     item = dict(row)
-                results.append({"path": item["path"], "heading": item["heading"], "content": item["content"],
-                                "score": -fused[chunk]})
+                results.append(_search_result(item, -fused[chunk]))
         return results
 
-    def document(self, path: str, section: str | None = None) -> dict:
+    def document(self, path: str, section: str | None = None, *, scope: str | None = None) -> dict:
         with self.store._session() as db:
-            row = db.execute("SELECT path, title, body FROM kb_docs WHERE path = ?", (path,)).fetchone()
-            if row is None:
-                row = db.execute("SELECT path, title, body FROM kb_docs WHERE title LIKE ? OR path LIKE ? LIMIT 1",
-                                 (f"%{path}%", f"%{path}%")).fetchone()
+            row = db.execute(f"SELECT path, title, body, status FROM kb_docs d WHERE path = ? AND {_SCOPE_SQL}",
+                             (path, *_scope_params(scope))).fetchone()
+            if row is None and path:
+                row = db.execute(f"""SELECT path, title, body, status FROM kb_docs d
+                                 WHERE {_SCOPE_SQL}
+                                   AND (instr(lower(title), lower(?)) > 0 OR instr(lower(path), lower(?)) > 0)
+                                 ORDER BY path LIMIT 1""", (*_scope_params(scope), path, path)).fetchone()
         if row is None:
             raise KnowledgeBaseError("Документ не найден")
         body = row["body"]
         if section:
             parts = [content for heading, content in split_sections(body, row["title"]) if section.casefold() in heading.casefold()]
             body = "\n\n".join(parts) if parts else body
-        return {"path": row["path"], "title": row["title"], "content": body[:30000], "truncated": len(body) > 30000}
+        return {"path": row["path"], "title": row["title"], "status": row["status"],
+                "content": body[:30000], "truncated": len(body) > 30000}
 
     def context_for(self, query: str, budget: int = 5000, scope: str | None = None) -> list[dict]:
         """Build model context without crossing an explicitly selected project scope.
@@ -489,7 +525,7 @@ class KnowledgeVault:
         comparison must request it explicitly through a separate retrieval path.
         """
         chosen, used = [], 0
-        found = self.search(query, 6, scope) if scope else self.search(query, 6)
+        found = self.search(query, 6, scope, context_only=True)
         for item in found:
             if used + len(item["content"]) > budget:
                 continue

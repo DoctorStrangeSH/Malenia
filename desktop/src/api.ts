@@ -20,7 +20,7 @@ export type ChatMessage = {
     sources?: Source[]; learned?: { id: string; content: string }[]; private?: boolean;
     attachments?: { name: string; kind: "image" | "file"; size: number; preview?: string }[];
     actions?: AgentAction[]; skills_learned?: { id: string; title: string }[];
-    steps?: RunStep[]; stopped?: boolean; knowledge?: { path: string; heading: string }[];
+    steps?: RunStep[]; stopped?: boolean; knowledge?: { path: string; heading: string; status?: string | null }[];
   };
 };
 export type RunStep = { id: string; tool: string; label: string; status: "running" | "done" | "error" };

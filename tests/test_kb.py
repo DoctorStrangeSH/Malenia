@@ -81,8 +81,8 @@ class KnowledgeVaultTests(unittest.TestCase):
         south = self.folder / "South"
         north.mkdir()
         south.mkdir()
-        (north / "RULE.md").write_text("# Север\\nОбщее слово: только Север использует правило.", "utf-8")
-        (south / "RULE.md").write_text("# Маяк\\nОбщее слово: только Маяк использует правило.", "utf-8")
+        (north / "RULE.md").write_text("# Север\nОбщее слово: только Север использует правило.", "utf-8")
+        (south / "RULE.md").write_text("# Маяк\nОбщее слово: только Маяк использует правило.", "utf-8")
 
         vault = KnowledgeVault(self.store, self.settings, self.secrets)
         vault.configure({"folder": str(self.folder)})
@@ -95,6 +95,44 @@ class KnowledgeVaultTests(unittest.TestCase):
 
         unscoped = vault.context_for("общее слово правило")
         self.assertTrue(any(item["path"].startswith("South/") for item in unscoped))
+
+    def test_context_filters_status_before_keyword_and_semantic_ranking(self):
+        class Embedder:
+            def embedding_model(self):
+                return "fixture"
+
+            def embed(self, model, texts):
+                return [[1.0, 0.0] for _ in texts]
+
+        work = self.folder / "Папка"
+        work.mkdir()
+        sibling = self.folder / "Папка_архив"
+        sibling.mkdir()
+        for name, status in (("current", "active"), ("draft", "Draft"),
+                             ("archive", "archived"), ("old", "deprecated"), ("test", "test-only")):
+            (work / f"{name}.md").write_text(f"---\nstatus: {status}\n---\n# {name}\nОбщее слово.", "utf-8")
+        (sibling / "current.md").write_text("---\nstatus: active\n---\nОбщее слово.", "utf-8")
+        for embedder in (None, Embedder()):
+            vault = KnowledgeVault(self.store, self.settings, self.secrets, embedder=embedder)
+            vault.configure({"folder": str(self.folder)})
+            vault.sync()
+            context = vault.context_for("Общее слово", scope="Папка")
+            self.assertEqual([(r["path"], r["status"]) for r in context], [("Папка/current.md", "active")])
+            # Explicit research may still find drafts within the same project.
+            self.assertTrue(any(r["status"] == "Draft" for r in vault.search("Общее слово", 6, "Папка")))
+
+    def test_scope_and_document_titles_are_literal(self):
+        for folder in ("INV_1%", "INVx1fake"):
+            path = self.folder / folder
+            path.mkdir()
+            (path / "RULE.md").write_text("Общее правило заказа.", "utf-8")
+        vault = KnowledgeVault(self.store, self.settings)
+        vault.configure({"folder": str(self.folder)})
+        vault.sync()
+        self.assertEqual([r["path"] for r in vault.search("правило", scope="INV_1%")], ["INV_1%/RULE.md"])
+        self.assertEqual(vault.document("RULE", scope="INV_1%")["path"], "INV_1%/RULE.md")
+        with self.assertRaises(KnowledgeBaseError):
+            vault.document("INVx1fake/RULE.md", scope="INV_1%")
 
     def test_github_sync_uses_token_and_reads_markdown_only(self):
         buffer = io.BytesIO()
