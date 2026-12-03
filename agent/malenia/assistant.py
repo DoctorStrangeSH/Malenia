@@ -19,6 +19,7 @@ from datetime import datetime
 from typing import Any
 
 from . import diagnostics
+from .browser_evidence import BrowserEvidence
 from .attachments import AttachmentError, prepare as prepare_attachments
 from .knowledge import KnowledgeBase, KnowledgeError, words
 from .providers import Cancelled, ModelRouter, ProviderError
@@ -698,7 +699,12 @@ class Assistant:
         steps: list[dict] = []
         nudges = 0
         stopped = False
-        stream = {"on_delta": (lambda piece: emit("delta", text=piece)), "cancel": run.cancel} if run is not None else {}
+        evidence = BrowserEvidence(text)
+        # A provisional answer could claim verification before the gate has seen any tool output.
+        # Keep status and tool events live; only publish the final text for guarded requests.
+        stream = {"cancel": run.cancel} if run is not None else {}
+        if run is not None:
+            stream["on_delta"] = (lambda _piece: None) if evidence.required else (lambda piece: emit("delta", text=piece))
         try:
             for round_index in range(MAX_ROUNDS + 1):
                 if run is not None and run.cancel.is_set():
@@ -735,6 +741,8 @@ class Assistant:
                     step["status"] = "error" if output.startswith(("Ошибка", "Инструмент недоступен")) else "done"
                     emit("step", **step)
                     steps.append(step)
+                    if step["status"] == "done":
+                        evidence.observe(call["name"], output)
                     if call["name"] in ("search_knowledge_base", "read_knowledge_document") and step["status"] == "done":
                         known = {(k["path"], k["heading"]) for k in knowledge_used}
                         for ref in _kb_refs(output):
@@ -762,6 +770,11 @@ class Assistant:
         else:
             answer = (result.content or "").strip() or "Не удалось сформулировать ответ. Попробуйте переформулировать вопрос."
             provider_id, model_id = result.provider, result.model
+        missing = evidence.unverified()
+        if missing:
+            answer = ("Проверка остановлена. " if stopped else "") + ("Не проверено: " + ", ".join(missing)
+                      + ". В этом запросе нет подтверждения чтения нужной страницы или записи. "
+                        "Список вкладок и текст предыдущих ответов не подтверждают результат.")
         meta = {"steps": steps, "stopped": stopped,"knowledge": [{"path": k["path"], "heading": k["heading"], "status": k.get("status")} for k in knowledge_used],
                 "sources": sources, "memory_ids": [m["id"] for m in memories],
                 "skill_ids": [s["id"] for s in skills], "learned": learned, "private": private,
