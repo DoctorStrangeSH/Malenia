@@ -55,8 +55,10 @@ export function History(props: Props) {
     return activeProject ? list.filter(c => c.project_id === activeProject) : list;
   }, [found, conversations, activeProject]);
   const groups = useMemo(() => {
-    const result: [string, Conversation[]][] = [];
+    const open = visible.filter(item => item.has_checkpoint);
+    const result: [string, Conversation[]][] = open.length ? [["В работе", open]] : [];
     for (const item of visible) {
+      if (item.has_checkpoint) continue;
       const name = item.pinned ? "Закреплённые" : group(item.updated_at);
       const bucket = result.find(([label]) => label === name);
       if (bucket) bucket[1].push(item); else result.push([name, [item]]);

@@ -251,6 +251,67 @@ class LanServerTests(Base):
 
 
 class ApiTests(Base):
+    def test_checkpoint_survives_restart_without_running_or_duplicating_task(self):
+        self.router.save_config({**self.router.config(), "mode": "local", "learning": False})
+        checkpoint = {"goal": "Тест задачи 🧪", "verified": "Сверены 2 строки", "blocker": "", "next_step": "Проверить третью"}
+        project = Assistant(self.store, self.router, background=False).save_project({"name": "Мой проект"})
+
+        def request(server, method, path, body=None, token=True):
+            req = urllib.request.Request(f"http://127.0.0.1:{server.server_address[1]}{path}", method=method,
+                data=json.dumps(body).encode() if body is not None else None,
+                headers={"Content-Type": "application/json", **({"Authorization": "Bearer token"} if token else {})})
+            with urllib.request.urlopen(req, timeout=5) as result:
+                return json.loads(result.read())
+
+        from contextlib import contextmanager
+
+        @contextmanager
+        def agent():
+            store = TaskStore(Path(self.tmp.name) / "db.sqlite3")
+            services = AssistantServices(store, router=self.router, web=FakeWeb(), background=False)
+            with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(store, "token", ResourceManager(), services=services)) as httpd:
+                worker = threading.Thread(target=httpd.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    yield httpd
+                finally:
+                    httpd.shutdown()
+                    worker.join(5)
+
+        with agent() as server:
+            reply = request(server, "POST", "/v1/assistant/chat",
+                            {"message": "Сверить строки", "project_id": project["id"], "private": True})
+            other = request(server, "POST", "/v1/assistant/chat", {"message": "Другая задача", "private": True})
+            detail = f"/v1/assistant/conversations/{reply['conversation_id']}"
+            route = detail + "/checkpoint"
+            body = {"checkpoint": checkpoint}
+            before = len(self.local.calls)
+            with self.assertRaises(HTTPError) as error:
+                request(server, "POST", route, body, token=False)
+            self.assertEqual(error.exception.code, 401)
+            for _ in range(2):
+                self.assertEqual(request(server, "POST", route, body), body)
+            with self.assertRaises(HTTPError) as error:
+                request(server, "POST", route, {"checkpoint": {**checkpoint, "goal": " "}})
+            self.assertEqual(error.exception.code, 422)
+            self.assertEqual(len(self.local.calls), before)
+
+        with agent() as resumed:
+            restored = request(resumed, "GET", detail)["conversation"]
+            self.assertEqual(restored["checkpoint"], checkpoint)
+            self.assertEqual(len(restored["messages"]), 2)
+            self.assertIsNone(request(resumed, "GET", f"/v1/assistant/conversations/{other['conversation_id']}")["conversation"]["checkpoint"])
+            listing = request(resumed, "GET", f"/v1/assistant/conversations?project={project['id']}")["conversations"]
+            self.assertEqual(len(listing), 1)
+            self.assertTrue(listing[0]["has_checkpoint"])
+            self.assertNotIn("checkpoint", listing[0])
+            edited = {"checkpoint": {**checkpoint, "next_step": "Проверить четвёртую"}}
+            self.assertEqual(request(resumed, "POST", route, edited), edited)
+            self.assertEqual(request(resumed, "POST", route, {"checkpoint": None}), {"checkpoint": None})
+            self.assertEqual(len(request(resumed, "GET", detail)["conversation"]["messages"]), 2)
+            self.assertFalse(request(resumed, "GET", f"/v1/assistant/conversations?project={project['id']}")["conversations"][0]["has_checkpoint"])
+            self.assertEqual(len(self.local.calls), before)
+
     def test_chat_route_through_authenticated_api(self):
         self.local.script = [ChatResult("Готово")]
         services = AssistantServices(self.store, router=self.router, web=FakeWeb(), background=False,

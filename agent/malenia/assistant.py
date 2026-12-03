@@ -26,6 +26,7 @@ from .store import TaskStore, _now
 from .web import PublicSearch, WebError
 
 MAX_MESSAGE = 16000
+CHECKPOINT_FIELDS = {"goal": 240, "verified": 800, "blocker": 400, "next_step": 400}
 MAX_ROUNDS = 40       # tool rounds per answer (browsing needs several steps)
 COMPRESS_AFTER = 30   # messages beyond the last summary before summarising again
 KEEP_RECENT = 20      # recent messages always sent in full
@@ -271,9 +272,12 @@ class Assistant:
                 db.execute("ALTER TABLE conversations ADD COLUMN summary TEXT NOT NULL DEFAULT ''")
                 db.execute("ALTER TABLE conversations ADD COLUMN summary_upto INTEGER NOT NULL DEFAULT 0")
 
+            if "checkpoint" not in columns:
+                db.execute("ALTER TABLE conversations ADD COLUMN checkpoint TEXT")
+
     # ---- conversations --------------------------------------------------
     def list_conversations(self, limit: int = 200, query: str | None = None, project_id: str | None = None) -> list[dict]:
-        sql = "SELECT c.id, c.title, c.created_at, c.updated_at, c.project_id, c.pinned FROM conversations c"
+        sql = "SELECT c.id, c.title, c.created_at, c.updated_at, c.project_id, c.pinned, c.checkpoint IS NOT NULL AS has_checkpoint FROM conversations c"
         where, params = [], []
         if project_id:
             where.append("c.project_id = ?")
@@ -297,6 +301,7 @@ class Assistant:
                         row["snippet"] = ("…" if at > 40 else "") + text[max(0, at - 40):at + 80].replace("\n", " ")
         for row in rows:
             row["pinned"] = bool(row["pinned"])
+            row["has_checkpoint"] = bool(row["has_checkpoint"])
         return rows
 
     def update_conversation(self, conversation_id: str, payload: dict) -> bool:
@@ -355,6 +360,36 @@ class Assistant:
             db.execute("UPDATE conversations SET project_id = NULL WHERE project_id = ?", (project_id,))
             return db.execute("DELETE FROM projects WHERE id = ?", (project_id,)).rowcount > 0
 
+    def save_checkpoint(self, conversation_id: str, payload: dict) -> dict | None:
+        """One owner-written checkpoint per chat. No model calls or action replay."""
+        if not isinstance(payload, dict) or set(payload) != {"checkpoint"}:
+            raise AssistantError("invalid_checkpoint", 422)
+        draft = payload["checkpoint"]
+        checkpoint = None
+        if draft is not None:
+            if not isinstance(draft, dict) or set(draft) != set(CHECKPOINT_FIELDS):
+                raise AssistantError("invalid_checkpoint", 422)
+            fields = {}
+            for key, limit in CHECKPOINT_FIELDS.items():
+                value = draft[key]
+                if not isinstance(value, str) or len(value.strip()) > limit:
+                    raise AssistantError("invalid_checkpoint", 422)
+                fields[key] = value.strip()
+            if not fields["goal"] or not fields["next_step"]:
+                raise AssistantError("invalid_checkpoint", 422)
+            checkpoint = fields
+        with self.store._session() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT checkpoint FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
+            if row is None:
+                raise AssistantError("conversation_not_found", 404)
+            previous = json.loads(row["checkpoint"]) if row["checkpoint"] else None
+            if previous == checkpoint:
+                return previous
+            db.execute("UPDATE conversations SET checkpoint = ? WHERE id = ?",
+                       (json.dumps(checkpoint, ensure_ascii=False) if checkpoint is not None else None, conversation_id))
+        return checkpoint
+
     def get_conversation(self, conversation_id: str) -> dict | None:
         with self.store._session() as db:
             row = db.execute("SELECT * FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
@@ -367,7 +402,9 @@ class Assistant:
             for message in messages:
                 if message["meta"].get("actions"):
                     message["meta"]["actions"] = self.toolbox.for_message(message["id"])
-        return {**dict(row), "messages": messages}
+        detail = dict(row)
+        detail["checkpoint"] = json.loads(detail["checkpoint"]) if detail["checkpoint"] else None
+        return {**detail, "messages": messages}
 
     @staticmethod
     def _message(row: dict) -> dict:

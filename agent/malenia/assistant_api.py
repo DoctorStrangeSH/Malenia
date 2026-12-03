@@ -82,6 +82,8 @@ class AssistantServices:
 
 
 AI_ERRORS = {
+    "invalid_checkpoint": "Укажите цель и следующий шаг. Проверьте длину полей.",
+    "conversation_not_found": "Чат не найден. Возможно, он удалён.",
     "invalid_project": "Укажите название проекта.",
     "project_not_found": "Проект не найден — возможно, он удалён.",
     "nothing_to_regenerate": "Нечего повторять: в этом диалоге ещё нет вопросов.",
@@ -131,6 +133,12 @@ def handle(handler, method: str, parsed, services: AssistantServices) -> bool:
                 handler._send(200, {"deleted": assistant.delete_project(match.group(1))})
             else:
                 return False
+            return True
+        match = re.fullmatch(rf"/v1/assistant/conversations/({UUID})/checkpoint", path)
+        if match and method == "POST":
+            payload = handler._read_json(16 * 1024)
+            if payload is not None:
+                handler._send(200, {"checkpoint": assistant.save_checkpoint(match.group(1), payload)})
             return True
         match = re.fullmatch(rf"/v1/assistant/conversations/({UUID})", path)
         if match:

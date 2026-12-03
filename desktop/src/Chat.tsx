@@ -7,6 +7,7 @@ import {
 import { api, providerLabel, type AgentAction, type Attachment, type ChatMessage, type ConversationDetail, type Project, type ProvidersInfo, type RunState, type RunStep } from "./api";
 import { downloadText, Markdown } from "./Markdown";
 import { Logo } from "./Logo";
+import { TaskCheckpoint } from "./TaskCheckpoint";
 import { Recorder } from "./voiceInput";
 
 type Props = {
@@ -95,10 +96,12 @@ export function Chat(props: Props) {
   const { connected, conversationId, onConversation, onChanged, instruction, onClearInstruction } = props;
   const visible = props.visible ?? true;
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [loadedChat, setLoadedChat] = useState<Pick<ConversationDetail, "id" | "checkpoint"> | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [privateMode, setPrivateMode] = useState(false);
+  const [defaultPrivate, setDefaultPrivate] = useState(false);
+  const [privacyByChat, setPrivacyByChat] = useState<Record<string, boolean>>({});
   const [useWeb, setUseWeb] = useState(true);
   const [providers, setProviders] = useState<ProvidersInfo | null>(null);
   const [pendingText, setPendingText] = useState("");
@@ -131,6 +134,11 @@ export function Chat(props: Props) {
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const key = conversationId ?? "new";
   const draft = drafts[key] ?? "";
+  const privateMode = privacyByChat[key] ?? defaultPrivate;
+  const setPrivateMode = (value: boolean) => {
+    setDefaultPrivate(value);
+    setPrivacyByChat(current => ({ ...current, [key]: value }));
+  };
   const setDraft = (value: string) => setDrafts(current => ({ ...current, [key]: value }));
 
   const [localReady, setLocalReady] = useState(true);
@@ -152,9 +160,13 @@ export function Chat(props: Props) {
   useEffect(() => {
     let active = true;
     setError("");
+    setLoadedChat(null);
     if (!conversationId || !connected) { setMessages([]); return; }
     api<{ conversation: ConversationDetail }>("GET", `/v1/assistant/conversations/${conversationId}`)
-      .then(result => { if (active) setMessages(result.conversation.messages); })
+      .then(({ conversation }) => { if (active) {
+        setMessages(conversation.messages);
+        setLoadedChat({ id: conversation.id, checkpoint: conversation.checkpoint });
+      } })
       .catch(() => { if (active) setMessages([]); });
     return () => { active = false; };
   }, [conversationId, connected]);
@@ -192,6 +204,7 @@ export function Chat(props: Props) {
             setMessages(current => current.some(m => m.id === event.user_message.id) ? current : [...current, event.user_message]);
             if (event.conversation_id !== conversationId) {
               setDrafts(current => ({ ...current, [event.conversation_id]: "" }));
+              setPrivacyByChat(current => ({ ...current, [event.conversation_id]: !!body.private }));
               onConversation(event.conversation_id);
             }
           } else if (event.type === "delta") {
@@ -357,6 +370,9 @@ export function Chat(props: Props) {
     onDrop={event => { event.preventDefault(); setDragging(false); if (event.dataTransfer.files.length) void addFiles(event.dataTransfer.files); }}>
     {dragging ? <div className="drop-overlay"><Paperclip size={28} /><b>Отпустите, чтобы прикрепить</b><small>Фото, Excel, Word, PDF, текст</small></div> : null}
     <h1 className="visually-hidden">Ассистент</h1>
+    {connected && loadedChat && loadedChat.id === conversationId ? <TaskCheckpoint key={loadedChat.id}
+      id={loadedChat.id} initial={loadedChat.checkpoint ?? null} busy={busy} hasDraft={!!(draft.trim() || files.length)}
+      onDraft={text => { setPrivateMode(true); setDraft(text); inputRef.current?.focus(); }} onChanged={onChanged} /> : null}
     <div className="chat-scroll" ref={listRef} onScroll={event => { const el = event.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
       {empty ? <div className="chat-welcome">
         <Logo size={56} className="chat-logo" />
@@ -422,7 +438,7 @@ export function Chat(props: Props) {
           <button className={"chip-toggle" + (useWeb && !privateMode ? " on" : "")} disabled={privateMode} aria-pressed={useWeb && !privateMode}
             title="Разрешить искать в интернете, когда нужно" onClick={() => setUseWeb(value => !value)}><Globe2 size={14} />Интернет</button>
           <button className={"chip-toggle" + (privateMode ? " on private" : "")} aria-pressed={privateMode}
-            title="Только локальная модель или ваш сервер, без облака" onClick={() => setPrivateMode(value => !value)}><Lock size={14} />Приватно</button>
+            title="Только локальная модель или ваш сервер, без облака" onClick={() => setPrivateMode(!privateMode)}><Lock size={14} />Приватно</button>
           <span className="composer-model">{privateMode ? "Локально" : providers ? (cloudReady && providers.mode !== "local" ? "Облако + резерв" : providers.local_model ? providers.local_model.replace(/:latest$/, "") : "Локальная модель") : ""}</span>
           {busy ? <button className="send stop" aria-label="Остановить" title="Остановить (Esc)" onClick={stop}><Square size={14} /></button>
             : <button className="send" aria-label="Отправить" disabled={(!draft.trim() && !files.length) || !connected || files.some(f => f.loading)} onClick={() => void send()}>

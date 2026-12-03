@@ -826,3 +826,17 @@ details.card[open]>summary{margin-bottom:14px}
 .kb-ref{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#b9b1f0;background:#1d1a30;border:1px solid #352f5c;border-radius:20px;padding:2px 8px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .segmented.context-choice{grid-template-columns:repeat(4,1fr)}
 @media(max-width:900px){.segmented.context-choice{grid-template-columns:1fr 1fr}}
+
+.task-checkpoint{margin:8px auto 0;width:calc(100% - 32px);max-width:732px;min-width:0;flex:none;max-height:42%;overflow:auto;border:1px solid var(--line,#303547);border-radius:10px;background:var(--surface,#1a1d25);font-size:13px}
+.task-checkpoint>summary{cursor:pointer;padding:9px 12px;color:var(--text)}
+.task-checkpoint-body{padding:0 12px 10px}
+.task-checkpoint-body p{margin:6px 0;color:var(--muted)}
+.task-checkpoint-body p[role=alert]{color:var(--red)}
+.task-checkpoint dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:8px;margin:4px 0 10px}
+.task-checkpoint dl>div{min-width:0}
+.task-checkpoint dt{font-weight:600;color:var(--muted)}
+.task-checkpoint dd{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.task-checkpoint label{display:grid;gap:3px;margin:7px 0}
+.task-checkpoint textarea{width:100%;resize:vertical;padding:5px 8px;color:var(--text);background:#11141b;border:1px solid var(--line,#303547);border-radius:6px;font:inherit}
+.task-checkpoint-actions{display:flex;flex-wrap:wrap;gap:6px}
+.task-checkpoint button{padding:5px 9px;border-radius:6px}
