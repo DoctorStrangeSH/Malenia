@@ -23,6 +23,7 @@ from . import diagnostics
 from .browser_evidence import BrowserEvidence, SOURCE_HOSTS
 from .anomaly_evidence import AnomalyEvidence
 from .attachments import AttachmentError, prepare as prepare_attachments
+from .inventory_access_draft import ACCESS_REQUIRED_NOTE, inventory_access_draft
 from .knowledge import KnowledgeBase, KnowledgeError, words
 from .providers import Cancelled, ChatResult, ModelRouter, ProviderError
 from .store import TaskStore, _now
@@ -753,6 +754,7 @@ class Assistant:
                 elif self.toolbox is None or "browser_open" not in self.toolbox.tools:
                     result = ChatResult("Не подтверждено. Расширение браузера недоступно.")
                 else:
+                    access_required = False
                     for url in anomaly_urls:
                         if run is not None and run.cancel.is_set():
                             raise Cancelled()
@@ -767,7 +769,21 @@ class Assistant:
                         steps.append(step)
                         if step["status"] == "done":
                             anomaly.observe("browser_open", output)
-                    result = ChatResult(anomaly.answer())
+                        elif (SOURCE_HOSTS.get(urlsplit(url).hostname) == "Asgard" and
+                              output == f"Ошибка: {ACCESS_REQUIRED_NOTE}"):
+                            access_required = True
+                    if access_required:
+                        answer = "Не подтверждено. Asgard просит указать основание; форму я не заполняла."
+                        draft = inventory_access_draft(anomaly.order, text)
+                        if draft:
+                            answer += ("\n\nЧерновик для проверки пользователем, по указанным тобой данным:\n\n"
+                                       f"> {draft}\n\nИспользуй его только если это действительное основание по правилам вашей команды.")
+                        else:
+                            answer += (" Для черновика укажи, что заказ из листа инвентаризации, и его дату. "
+                                       "Не нужно указывать причину, если она не относится к этому заказу.")
+                        result = ChatResult(answer)
+                    else:
+                        result = ChatResult(anomaly.answer())
             if shared_request:
                 browser = getattr(self.toolbox, "browser", None)
                 if not private:

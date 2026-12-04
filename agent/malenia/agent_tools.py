@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
 
+from .inventory_access_draft import ACCESS_REQUIRED_NOTE
 from .store import TaskStore, _now
 
 MAX_READ = 60_000
@@ -303,7 +304,7 @@ class ToolBox:
         "element_not_found": "Элемент [N] не найден — страница изменилась. Сделай browser_read и возьми новый номер.",
         "no_work_tab": "Рабочая вкладка ещё не открыта — сначала browser_open.",
         "login_required": "Сайт просит войти. Попроси пользователя войти в рабочей вкладке и повтори.",
-        "access_required": "Страница требует обоснования доступа. Маления ничего не вводит и не отправляет.",
+        "access_required": ACCESS_REQUIRED_NOTE,
         "tracker_order_table_incomplete": "Таблица заказа в Трекере неполная. Результат не подтверждён.",
         "tracker_order_table_ambiguous": "Нет одной однозначной таблицы с номером заказа. Результат не подтверждён.",
     }
