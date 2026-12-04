@@ -20,7 +20,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import diagnostics
-from .browser_evidence import BrowserEvidence
+from .browser_evidence import BrowserEvidence, SOURCE_HOSTS
+from .anomaly_evidence import AnomalyEvidence
 from .attachments import AttachmentError, prepare as prepare_attachments
 from .knowledge import KnowledgeBase, KnowledgeError, words
 from .providers import Cancelled, ChatResult, ModelRouter, ProviderError
@@ -621,6 +622,7 @@ class Assistant:
                     project_id = None
                 db.execute("INSERT INTO conversations (id, title, created_at, updated_at, project_id) VALUES (?, ?, ?, ?, ?)",
                            (conversation_id, title, _now(), _now(), project_id))
+            anomaly = AnomalyEvidence(text)
             history = []
             for row in db.execute(
                     "SELECT role, content, meta FROM chat_messages WHERE conversation_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 30",
@@ -639,10 +641,12 @@ class Assistant:
             summary_row = db.execute("SELECT summary, summary_upto FROM conversations WHERE id = ?", (conversation_id,)).fetchone()
             summary = (summary_row["summary"] or "") if summary_row else ""
             summary_upto = (summary_row["summary_upto"] or 0) if summary_row else 0
-            if regenerate and history:
+            if regenerate and history and not anomaly.enabled:
                 history = history[:-1]  # the repeated question itself
             if not regenerate:
                 user_meta = {"attachments": files_meta} if files_meta else {}
+                if anomaly.enabled:
+                    user_meta["shared_page_read"] = True
                 if file_text:
                     user_meta["model_content"] = model_text
                 user_message = self._add_message(db, conversation_id, "user", text.strip(), meta=user_meta)
@@ -721,13 +725,48 @@ class Assistant:
         nudges = 0
         stopped = False
         evidence = BrowserEvidence(text)
+        # A preview reads only exact addresses supplied by the user, never links
+        # or actions chosen by a model looking at untrusted page text.
+        anomaly_urls = []
+        if anomaly.enabled:
+            for url in dict.fromkeys(re.findall(r"https://[^\s<>]+", text)):
+                try:
+                    parsed = urlsplit(url)
+                    if (SOURCE_HOSTS.get(parsed.hostname) in {"Трекер", "Asgard"}
+                            and not parsed.username and not parsed.password and parsed.port is None):
+                        anomaly_urls.append(url)
+                except ValueError:
+                    continue
         # A provisional answer could claim verification before the gate has seen any tool output.
         # Keep status and tool events live; only publish the final text for guarded requests.
         stream = {"cancel": run.cancel} if run is not None else {}
         if run is not None:
-            stream["on_delta"] = (lambda _piece: None) if evidence.required else (lambda piece: emit("delta", text=piece))
+            stream["on_delta"] = (lambda _piece: None) if evidence.required or anomaly.enabled else (lambda piece: emit("delta", text=piece))
         shared_request = bool(SHARED_TAB_REQUEST.search(text))
         try:
+            if anomaly.enabled:
+                if not private:
+                    result = ChatResult("Не подтверждено. Включите «Приватно» для сверки аномалии.")
+                elif not anomaly.order or not 1 <= len(anomaly_urls) <= 10:
+                    result = ChatResult("Не подтверждено. Укажите один полный номер заказа и до 10 явных ссылок Asgard и Трекера.")
+                elif self.toolbox is None or "browser_open" not in self.toolbox.tools:
+                    result = ChatResult("Не подтверждено. Расширение браузера недоступно.")
+                else:
+                    for url in anomaly_urls:
+                        if run is not None and run.cancel.is_set():
+                            raise Cancelled()
+                        step = {"id": str(uuid.uuid4())[:8], "tool": "browser_open",
+                                "label": "Читаю указанную страницу", "status": "running"}
+                        emit("step", **step)
+                        output = self._run_tool({"name": "browser_open", "arguments": {"url": url}},
+                                                False, sources, learned, conversation_id, actions, skills_learned,
+                                                kb_scope=kb_scope)
+                        step["status"] = "error" if output.startswith(("Ошибка", "Инструмент недоступен")) else "done"
+                        emit("step", **step)
+                        steps.append(step)
+                        if step["status"] == "done":
+                            anomaly.observe("browser_open", output)
+                    result = ChatResult(anomaly.answer())
             if shared_request:
                 browser = getattr(self.toolbox, "browser", None)
                 if not private:
@@ -838,14 +877,14 @@ class Assistant:
             answer = (result.content or "").strip() or "Не удалось сформулировать ответ. Попробуйте переформулировать вопрос."
             provider_id, model_id = result.provider, result.model
         missing = evidence.unverified()
-        if missing:
+        if missing and not anomaly.enabled:
             answer = ("Проверка остановлена. " if stopped else "") + ("Не проверено: " + ", ".join(missing)
                       + ". В этом запросе нет подтверждения чтения нужной страницы или записи. "
                         "Список вкладок и текст предыдущих ответов не подтверждают результат.")
         meta = {"steps": steps, "stopped": stopped,"knowledge": [{"path": k["path"], "heading": k["heading"], "status": k.get("status")} for k in knowledge_used],
                 "sources": sources, "memory_ids": [m["id"] for m in memories],
                 "skill_ids": [s["id"] for s in skills], "learned": learned, "private": private,
-                "actions": actions, "skills_learned": skills_learned, "shared_page_read": shared_request}
+                "actions": actions, "skills_learned": skills_learned, "shared_page_read": shared_request or anomaly.enabled}
         with self.store._session() as db:
             reply = self._add_message(db, conversation_id, "assistant", answer, provider_id, model_id, meta)
             if memories:
@@ -854,13 +893,13 @@ class Assistant:
         if self.toolbox is not None and actions:
             self.toolbox.attach([a["id"] for a in actions], reply["id"])
 
-        if not shared_request and not stopped and total + 2 - summary_upto > COMPRESS_AFTER:
+        if not (shared_request or anomaly.enabled) and not stopped and total + 2 - summary_upto > COMPRESS_AFTER:
             if self.background:
                 threading.Thread(target=self._compress, args=(conversation_id, private), daemon=True).start()
             else:
                 self._compress(conversation_id, private)
 
-        if not shared_request and not stopped and not regenerate and config.get("learning", True) and PERSONAL_SIGNALS.search(text) and not learned:
+        if not (shared_request or anomaly.enabled) and not stopped and not regenerate and config.get("learning", True) and PERSONAL_SIGNALS.search(text) and not learned:
             if self.background:
                 threading.Thread(target=self._reflect, args=(text, answer, private), daemon=True).start()
             else:
