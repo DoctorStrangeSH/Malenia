@@ -238,6 +238,23 @@ class LocalApiTests(unittest.TestCase):
         self.assertTrue(result["read_only"])
         self.assertEqual(self.google_sheets.calls[-1][0], "active")
 
+    def test_inventory_identification_summary_uses_only_read_and_does_not_return_queue(self):
+        url = "https://docs.google.com/spreadsheets/d/" + "a" * 24 + "/edit?gid=123"
+        read = self.google_sheets.read_active_sheet
+        self.google_sheets.read_active_sheet = lambda *args: {
+            **read(*args), "sheet_title": "03.10", "gid_selected": True}
+        code, result = self.api("/v1/integrations/google-sheets/analyze-active",
+                                {"spreadsheet_url": url})
+        self.assertEqual(code, 200)
+        preview = result["analysis"]["identification"]
+        self.assertTrue(preview["read_only"])
+        self.assertEqual(preview["ready"], 1)
+        self.assertEqual(preview["routes"], {"lo": 1})
+        self.assertNotIn("LO-1", json.dumps(preview))
+        self.assertNotIn("queue", preview)
+        self.assertEqual([call[0] for call in self.google_sheets.calls], ["active"])
+        self.assertIsNone(self.store.claim_browser_audit())
+
     def test_google_sheet_edits_require_preview_then_one_time_approval(self):
         preview = {"spreadsheet_id": "a" * 24, "range": "Orders!A1:A1",
                    "values": [["approved value"]]}

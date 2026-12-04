@@ -380,6 +380,11 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
         {sheetOptions.map(sheet=><option value={sheet.url} key={sheet.url}>{sheet.title}</option>)}
       </select></label>
       {inventaReport?.analysis.sheet_inventory_date?<p>Дата листа: <b>{inventaReport.analysis.sheet_inventory_date}</b></p>:null}
+      {inventaReport?.analysis.identification?<div className="sources-notice">
+        <b>Подготовка к опознанию</b>{inventaReport.analysis.identification.blocker?
+          <p>{({select_tab:"Выбери точную вкладку Инвента.",ambiguous_columns:"В листе есть неоднозначные заголовки.",unverified_date:"Не удалось подтвердить дату листа."} as Record<string,string>)[inventaReport.analysis.identification.blocker]||"Лист пока не готов к опознанию."}</p>:
+          <p>Готовы к поиску: {inventaReport.analysis.identification.ready} · Нужна проверка исходных данных: {inventaReport.analysis.identification.review}. Asgard и Трекер ещё не проверялись.</p>}
+      </div>:null}
       {!sheetsAuthorized?<div className="work-empty"><Plug size={24}/><b>Подключите Google Sheets</b><p>Это нужно для чтения инвентаризации и сохранения результатов.</p><button className="secondary" onClick={onOpenConnections}>Настроить подключение <ArrowUpRight size={15}/></button></div>:!sheetUrl?<div className="work-empty"><Globe2 size={24}/><b>Передайте таблицу из браузера</b><p>Откройте инвентаризацию → расширение Малении → «Использовать эту вкладку».</p></div>:null}
       {needsYear?<label>Уточни только год для листа «{selectedTitle}»<input type="number" min="1900" max="9999" value={clarifiedYear} onChange={e=>setClarifiedYear(e.target.value)}/><small>День и месяц уже взяты из названия. В данных листа не нашлось однозначного года.</small></label>:null}
       {loadingSheets?<p role="status">Загружаю названия листов и дату…</p>:null}

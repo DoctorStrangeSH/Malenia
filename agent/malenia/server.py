@@ -297,6 +297,11 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                     source = sheets.read_active_sheet(payload["spreadsheet_url"], payload.get("gid"))
                     from .inventa import analyze_inventa
                     report = analyze_inventa(source["values"], source["sheet_title"])
+                    from .inventa_identification import build_identification_queue
+                    # The ordinary UI gets counts, not all order/cargo identifiers.
+                    report["identification"] = build_identification_queue(
+                        source["values"], source["sheet_title"],
+                        explicit_tab=source.get("gid_selected") is True)["summary"]
                     self._send(200, {"source": {key: source[key] for key in (
                         "spreadsheet_id", "spreadsheet_title", "sheet_title", "sheet_id",
                         "range", "gid_selected") } | {"available_sheets": source.get("available_sheets", [])}, "analysis": report,
