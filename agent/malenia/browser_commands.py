@@ -12,7 +12,7 @@ import time
 import uuid
 from typing import Any
 
-ACTIONS = {"open", "read", "type", "click", "back"}
+ACTIONS = {"open", "read", "type", "click", "back", "read_shared"}
 MAX_RESULT = 400_000
 COMMAND_TTL = 90
 
@@ -74,7 +74,7 @@ def _has_table(db, name: str) -> bool:
 
 
 # ---- extension side (used by native host and HTTP bridge) ------------------
-def claim(store, wait: float = 0.0) -> dict | None:
+def claim(store, wait: float = 0.0, *, shared_read: bool = False) -> dict | None:
     """Give the extension the next command, waiting up to `wait` seconds (long polling)."""
     deadline = time.time() + max(0.0, min(wait, 25.0))
     with store._session() as db:
@@ -85,8 +85,8 @@ def claim(store, wait: float = 0.0) -> dict | None:
                    (time.time() - COMMAND_TTL,))
     while True:
         with store._session() as db:
-            row = db.execute("""SELECT id, action, args FROM browser_commands WHERE status = 'pending'
-                                ORDER BY created_unix LIMIT 1""").fetchone()
+            row = db.execute("""SELECT id, action, args FROM browser_commands WHERE status = 'pending' AND (? OR action != 'read_shared')
+                                ORDER BY created_unix LIMIT 1""", (shared_read,)).fetchone()
             if row is not None and db.execute(
                     "UPDATE browser_commands SET status = 'claimed', claimed_unix = ? WHERE id = ? AND status = 'pending'",
                     (time.time(), row["id"])).rowcount:

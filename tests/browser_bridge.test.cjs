@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../browser-extension/popup.js'), 'utf8');
 const flush = () => new Promise(resolve => setImmediate(resolve));
-function popup(url = 'https://example.com/orders?secret=remove#private', pageDocument = null, fetchImpl = undefined) {
+function popup(url = 'https://example.com/orders?secret=remove#private', pageDocument = null, fetchImpl = undefined, sharedFixture = null) {
   const nodes = Object.fromEntries(['status', 'share', 'shareAll', 'retry', 'inspect', 'auditStatus'].map(id => [id, {
     disabled: true, textContent: '', className: '', handlers: {},
     addEventListener(type, callback) { this.handlers[type] = callback; }
@@ -15,7 +15,8 @@ function popup(url = 'https://example.com/orders?secret=remove#private', pageDoc
   const chrome = {
     runtime: {lastError: null, sendNativeMessage(host, message, callback) { calls.push({host, message, callback}); }},
     tabs: {async query() { queries++; return [{id: 7, title: 'x'.repeat(400), url}]; }},
-    scripting: {async executeScript({func}) {if (pageDocument) return [{result:vm.runInNewContext("("+func.toString()+")()", {document:pageDocument})}];return [{result:{title:'Orders',table_headers:['Order ID','Status'],search_labels:['Search'],has_aria_grid:true,virtualized:false,login_required:false}}];}}
+    storage: {session: {remove: async k => {delete sharedFixture[k]}, set: async fields => Object.assign(sharedFixture, fields)}},
+    scripting: {async executeScript({func}) {if(sharedFixture) return [{documentId:'doc-1',result:true}]; if (pageDocument) return [{result:vm.runInNewContext("("+func.toString()+")()", {document:pageDocument})}];return [{result:{title:'Orders',table_headers:['Order ID','Status'],search_labels:['Search'],has_aria_grid:true,virtualized:false,login_required:false}}];}}
   };
   vm.runInNewContext(source, {document: {getElementById: id => nodes[id]}, chrome, URL, URLSearchParams,
     crypto: {randomUUID: () => 'request-id'}, ...(fetchImpl ? {fetch: fetchImpl, AbortController} : {}),
@@ -217,4 +218,23 @@ test('app fallback failure keeps the original actionable message', async () => {
   await p.reply(0, null, 'Specified native messaging host not found.');
   await flush();
   assert.match(p.nodes.status.textContent, /не найдена/);
+});
+
+test('temporary read exists only after explicit single-tab share and bridge acknowledgement',async()=>{
+ const storage={};
+ const p=popup('https://example.com/orders?token=not-for-app',null,undefined,storage);
+ await p.reply(0,{...hello,capabilities:['read_shared_tab']});
+ assert.deepEqual(storage,{});
+ await p.click('shareAll'); await p.reply(1,{ok:true});
+ assert.deepEqual(storage,{});
+ await p.click('share');
+ assert.deepEqual(storage,{});
+ assert.equal(p.calls[2].message.tab.url,'https://example.com/orders');
+ await p.reply(2,{ok:true});
+ const selected=storage.maleniaSharedRead;
+ assert.equal(selected.tabId,7);
+ assert.equal(selected.documentId,'doc-1');
+ assert.equal(selected.url,'https://example.com/orders');
+ assert.equal('text' in selected,false);
+ assert.match(p.nodes.status.textContent,/Прочитай переданную вкладку/);
 });

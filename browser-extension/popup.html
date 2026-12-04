@@ -24,8 +24,8 @@
       <div id="activeSourceStatus" class="status" role="status" aria-live="polite">Загружаю сохранённые источники…</div>
       <p class="hint">Один раз для каждого сервиса — Маления запомнит выбор.</p>
     </section>
-    <details><summary>Дополнительные настройки и диагностика</summary>
     <button id="share" type="button" disabled>Поделиться вкладкой</button>
+    <details><summary>Дополнительные настройки и диагностика</summary>
     <button id="shareAll" class="secondary" type="button" disabled>Передать открытые вкладки</button>
     <button id="inspect" class="secondary" type="button" disabled>Проверить структуру активной вкладки</button>
     <div class="automation"><strong>Диагностика рабочей вкладки</strong><p>Открой инвентаризацию, DataLens или Asgard в Яндекс Браузере и проверь структуру активной страницы. Передаются только видимые заголовки таблиц и подписи полей поиска; содержимое заказов не сохраняется.</p><div id="auditStatus" class="status" role="status" aria-live="polite">Ожидает проверки активной вкладки.</div></div>
@@ -42,7 +42,7 @@
     </section>
     <button id="retry" class="secondary" type="button" disabled>Повторить подключение</button>
     </details>
-    <details class="privacy-box"><summary>Что передаётся</summary><p class="privacy">Передача вкладок отправляет заголовки и адреса HTTP(S)-страниц; для Google Sheets сохраняется только числовой ID листа (gid). Остальные параметры удаляются. Диагностика передаёт видимые заголовки таблиц, подписи поиска и структурные признаки. Проверка заказов читает результаты в разрешённых источниках; строки не сохраняются. Cookies и пароли не передаются.</p></details>
+    <details class="privacy-box"><summary>Что передаётся</summary><p class="privacy">Передача вкладок отправляет заголовки и адреса HTTP(S)-страниц; для Google Sheets сохраняется только числовой ID листа (gid). Остальные параметры удаляются. Диагностика передаёт видимые заголовки таблиц, подписи поиска и структурные признаки. Проверка заказов читает результаты в разрешённых источниках; строки не сохраняются. При передаче одной вкладки её видимый текст доступен локальному приватному чату на 5 минут. Cookies и пароли не передаются.</p></details>
   </main>
   <script src="automation.js"></script>
   <script src="popup.js"></script>

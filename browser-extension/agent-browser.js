@@ -3,6 +3,36 @@
  * buttons that change data. Commands come from the Malenia app on loopback. */
 const MaleniaBrowser = (() => {
   const TAB_KEY = "maleniaAgentTab";
+  const SHARED_READ_KEY = "maleniaSharedRead";
+
+  async function readShared(args) {
+    const selection = (await chrome.storage.session.get(SHARED_READ_KEY))?.[SHARED_READ_KEY];
+    if (!selection || selection.expires <= Date.now()) return {error:"no_shared_tab"};
+    if (args.url && args.url !== selection.url) return {error:"shared_tab_mismatch"};
+    let tab;
+    try { tab = await chrome.tabs.get(selection.tabId); } catch { return {error:"shared_tab_changed"}; }
+    if (tab.incognito || tab.url !== selection.expected || !selection.expected.startsWith("https:"))
+      return {error:"shared_tab_changed"};
+    try {
+      const [frame] = await chrome.scripting.executeScript({
+        target:{tabId:selection.tabId, documentIds:[selection.documentId]},
+        func: expected => {
+          if (location.href !== expected) return {error:"shared_tab_changed"};
+          if (document.querySelector('input[type="password"]')) return {error:"login_required"};
+          const text = document.body?.innerText?.trim() || "";
+          if (!text) return {error:"page_unreadable"};
+          return {text:text.slice(0,6000), truncated:text.length>6000};
+        },
+        args:[selection.expected],
+      });
+      const current = (await chrome.storage.session.get(SHARED_READ_KEY))?.[SHARED_READ_KEY];
+      if (!current || current.expires <= Date.now() || current.expires !== selection.expires ||
+          current.tabId !== selection.tabId || current.documentId !== selection.documentId ||
+          current.expected !== selection.expected) return {error:"shared_tab_changed"};
+      if (frame?.documentId !== selection.documentId || !frame.result) return {error:"shared_tab_changed"};
+      return frame.result.error ? {error:frame.result.error} : {...frame.result,url:selection.url};
+    } catch { return {error:"shared_tab_changed"}; }
+  }
   const RISKY = "удал|сохран|подтверд|измени|изменить|отмен|оформ|оплат|списа|заблок|закрыть|архив|переда|назнач|resolve|delete|remove|save|submit|confirm|cancel|apply|approve|применить|отправить";
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -131,6 +161,8 @@ const MaleniaBrowser = (() => {
   async function perform(command) {
     try {
       const args = command.args || {};
+      if (command.action === "read_shared") return await readShared(args);
+      if (!["open","read","back","type","click"].includes(command.action)) return {error:"unknown_action"};
       if (command.action === "open") {
         const url = String(args.url || "");
         if (!await allowed(url)) return {error: "site_not_allowed"};
@@ -187,7 +219,7 @@ const MaleniaBrowser = (() => {
         try { await chrome.runtime.getPlatformInfo(); } catch { /* keeps the worker alive */ }
         let command = null;
         try {
-          const claimed = await post({type: "claim_browser_command", wait: 20}, 30000);
+          const claimed = await post({type: "claim_browser_command", wait: 20, shared_read: true}, 30000);
           if (!claimed?.ok) throw new Error("claim_failed");
           command = claimed.command;
           failures = 0;

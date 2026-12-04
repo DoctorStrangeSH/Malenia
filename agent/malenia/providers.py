@@ -776,9 +776,9 @@ class ModelRouter:
         return None
 
     def chat(self, messages: list[dict], tools: list[dict] | None = None, private: bool = False,
-             needs_vision: bool = False, **options) -> ChatResult:
+             needs_vision: bool = False, local_only: bool = False, **options) -> ChatResult:
         errors = []
-        for provider_id in self.candidates(private):
+        for provider_id in (["ollama"] if local_only else self.candidates(private)):
             try:
                 model = self.model_for(provider_id)
                 if needs_vision:

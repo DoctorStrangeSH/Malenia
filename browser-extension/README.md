@@ -205,3 +205,10 @@ The **desktop launches a read-only audit**, not an authorized corporate write. I
 While a desktop-initiated audit is running, the extension now reports **only** fixed source roles (`inventory`, `datalens`, `asgard`), number of completed sources (0–3), number requiring attention (0–3), and the last source with a failed read. Progress is sent through the registered Native Messaging host, accepted only for the **matching active claimed job**, and displayed in Malenia's Browser page. New jobs reset counters, older/stale jobs cannot update newer work, and counters may never move backwards. No raw page text, URL, cargo place, source rows, or exception messages are transferred for this progress report.
 
 The popup still shows its own more detailed but nonidentifying diagnostic reason codes. The desktop shows the most recent active source and counts, not live per-record statuses. The existing summary of the latest successfully reconciled run remains separate; a failed run does not replace that summary. This does not enable corporate writes or prove the private sites have been tested.
+
+### Передать одну страницу в приватный чат
+
+1. На нужной HTTPS-странице откройте Малению, затем нажмите «Поделиться вкладкой».
+2. В течение пяти минут в чате с включённым «Приватно» напишите «Прочитай переданную вкладку» или «Перескажи эту вкладку» и добавьте свой вопрос.
+
+Маления читает видимый текст только переданного документа и не открывает вкладку заново. После перехода, перезагрузки или закрытия передайте страницу повторно. «Передать открытые вкладки» по-прежнему передаёт только названия и адреса. Расширение не выдаёт новые разрешения на сайты. Чтение не включает содержимое полей, снимки экрана, вложения и записи в сайты. Ответ остаётся в локальной истории и не используется как контекст других запросов. Нужны совместимые приложение и расширение 1.9.1.

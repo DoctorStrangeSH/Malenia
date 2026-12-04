@@ -8,6 +8,9 @@ const inspectButton = document.getElementById("inspect");
 const auditStatus = document.getElementById("auditStatus");
 let busy = false;
 let connected = false;
+let sharedReadSupported = false;
+const SHARED_READ_KEY = "maleniaSharedRead";
+
 
 function setStatus(message, kind = "") {
   statusNode.textContent = message;
@@ -124,6 +127,7 @@ async function connect() {
     const response = await sendNativeMessage({ type: "hello" });
     if (!response.ok || response.host !== HOST_NAME) throw bridgeError("protocol");
     connected = true;
+    sharedReadSupported = response.capabilities?.includes("read_shared_tab") === true;
     setStatus(transport === "app" ? "Маления подключена (через приложение). Можно передать вкладку." : "Маления подключена. Можно передать вкладку.", "ok");
   } catch (error) {
     setStatus(diagnostic(error), "error");
@@ -190,6 +194,20 @@ shareButton.addEventListener("click", async () => {
       throw new Error("Можно передавать только обычные HTTP(S)-страницы.");
     }
     if (page.username || page.password) throw new Error("Нельзя передавать адреса со встроенными логином или паролем.");
+    // Only this explicit single-tab gesture grants a temporary read.
+    if (sharedReadSupported) await chrome.storage.session.remove(SHARED_READ_KEY);
+    let selection = null;
+    if (sharedReadSupported && page.protocol === "https:" && Number.isInteger(tab.id) && !tab.incognito) {
+      try {
+        const [frame] = await chrome.scripting.executeScript({target:{tabId:tab.id},
+          func: expected => location.href === expected && !document.querySelector('input[type="password"]'),
+          args:[tab.url]});
+        if (frame?.result === true && frame.documentId) selection = {
+          tabId:tab.id, documentId:frame.documentId, expected:tab.url,
+          url:sanitizedTab(tab).url, expires:Date.now()+5*60*1000,
+        };
+      } catch { /* Metadata can still be shared if the browser disallows page access. */ }
+    }
     sending = true;
     const response = await sendNativeMessage({
       type: "share_active_tab",
@@ -197,7 +215,13 @@ shareButton.addEventListener("click", async () => {
       tab: sanitizedTab(tab)
     });
     if (!response.ok) throw bridgeError("protocol");
-    setStatus("Вкладка передана в Malenia.", "ok");
+    if (selection) {
+      await chrome.storage.session.set({[SHARED_READ_KEY]:selection});
+      setStatus("Вкладка передана. В приватном чате напишите «Прочитай переданную вкладку». Доступ на 5 минут.", "ok");
+    } else {
+      setStatus(sharedReadSupported ? "Передан только адрес: эта вкладка недоступна для чтения." :
+        "Вкладка передана в Malenia.", "ok");
+    }
   } catch (error) {
     if (sending) {
       connected = false;
