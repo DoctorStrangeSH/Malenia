@@ -90,3 +90,64 @@ class AnomalyPreviewTests(RunBase):
                      {**detail(),"title":"Авторизация"}):
             check.observe("browser_read", json.dumps(page))
         self.assertNotIn("Предлагаю", check.answer())
+
+
+TITLE_A = "Ароматизатор Альтаир (Lake / Озеро)"
+TITLE_B = "Ароматизатор Альтаир (Pine / Сосна)"
+TITLE_C = "Ароматизатор Альтаир (Mint / Мята)"
+
+
+def basket(*titles, extra="", end=True):
+    rows = "\n".join(f"{title}\nКатегория\nГарантия продавца\nSSKU: {70001+i}" for i, title in enumerate(titles))
+    return {"url": ASGARD, "text": (f"Покупатель\nRU Заказ {ORDER}\nПокупатель\nСостав заказа\n"
+            + rows + "\n" + extra + ("\nКомментарии по заказу\n" + TITLE_B if end else ""))}
+
+
+def visible_ticket(*orders, title=TITLE_B, closed=False, barcode=ORDER, table=True):
+    _state = "Переоткрыть\n" if closed else ""
+    body = (f"{T1}\nЗаголовок\n{_state}Укажите СЦ, с которого вы обращаетесь:\nСЦ МК Дзержинский КГТ\n"
+            f"Идентификатор(ы):\n{barcode}\nНаименование товара:\n{title}\nКомментарии 5\n")
+    if table:
+        body += "Комбинированный поиск\nИдентификатор заказа\tБаркод\tТип\n"
+        body += "\n".join(f"{order}\t7000321883\tВозврат" for order in orders)
+    return {"url": TRACKER+T1,"text":body}
+
+
+class VisibleLayoutTests(RunBase):
+    def compute(self, *pages):
+        check=AnomalyEvidence(f"Проверь аномалию заказа {ORDER}")
+        for page in pages:
+            check.observe("browser_open", json.dumps(page))
+        return check.answer()
+
+    def test_exact_second_position_and_actual_order_column(self):
+        answer = self.compute(basket(TITLE_A,TITLE_B,TITLE_C), listing(T1),
+                              visible_ticket(ORDER, barcode="9990000001234"))
+        self.assertIn(TITLE_B.casefold(), answer)
+        self.assertIn("Предлагаю", answer)
+
+    def test_same_brand_wrong_variant_and_product_in_comments_do_not_match(self):
+        answer = self.compute(basket(TITLE_A,TITLE_C), listing(T1), visible_ticket(ORDER))
+        self.assertNotIn("Предлагаю", answer)
+
+    def test_barcode_alone_and_ambiguous_tools_table_do_not_prove_order(self):
+        for page in (visible_ticket(ORDER, table=False), visible_ticket("99900000021"),
+                     visible_ticket(ORDER,"99900000021")):
+            with self.subTest(page=page):
+                self.assertNotIn("Предлагаю", self.compute(basket(TITLE_A,TITLE_B), listing(T1), page))
+
+    def test_truncated_or_incomplete_basket_and_duplicate_title_fail_closed(self):
+        for page in (basket(TITLE_A,TITLE_B,end=False),
+                     basket(TITLE_A,TITLE_B,extra="Неизвестная позиция без SKU"),
+                     basket(TITLE_B,TITLE_B), {**basket(TITLE_B),"note":"обрезано"}):
+            with self.subTest(page=page):
+                self.assertNotIn("Предлагаю", self.compute(page, listing(T1), visible_ticket(ORDER)))
+
+    def test_does_not_propose_reopening_or_repeat_on_closed_match(self):
+        answer = self.compute(basket(TITLE_A,TITLE_B), listing(T1), visible_ticket(ORDER, closed=True))
+        self.assertIn("закрытой карточке", answer)
+        self.assertNotIn("Предлагаю", answer)
+
+    def test_exact_line_wrap_is_allowed_only_in_title_parenthesis(self):
+        page=basket(TITLE_A,TITLE_B.replace("Сосна)", "\nСосна)"),TITLE_C)
+        self.assertIn("Предлагаю", self.compute(page, listing(T1), visible_ticket(ORDER)))
