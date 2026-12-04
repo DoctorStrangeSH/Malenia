@@ -151,3 +151,33 @@ class VisibleLayoutTests(RunBase):
     def test_exact_line_wrap_is_allowed_only_in_title_parenthesis(self):
         page=basket(TITLE_A,TITLE_B.replace("Сосна)", "\nСосна)"),TITLE_C)
         self.assertIn("Предлагаю", self.compute(page, listing(T1), visible_ticket(ORDER)))
+
+
+class StructuredBridgeTests(RunBase):
+    def test_compact_tool_snapshot_carries_only_structured_proof_in_anomaly_mode(self):
+        from malenia.agent_tools import ToolBox
+        from types import SimpleNamespace
+        page = visible_ticket(table=False)
+        page["tracker_order_table"] = {"version": 1, "order_ids": [ORDER]}
+        seen = []
+        def read(action, args):
+            seen.append((action, args))
+            return page
+        tools = ToolBox(self.store, self.settings, browser=SimpleNamespace(run=read))
+        normal = tools.run("browser_open", {"url":page["url"]}, "c")
+        self.assertNotIn("tracker_order_table", normal["result"])
+        checked = tools.run("browser_open", {"url":page["url"],"anomaly":True}, "c")
+        self.assertTrue(seen[-1][1]["anomaly"])
+        self.assertEqual(checked["result"]["tracker_order_table"]["order_ids"], [ORDER])
+        check = AnomalyEvidence(f"Проверь аномалию заказа {ORDER}")
+        for result in (basket(TITLE_A,TITLE_B), listing(T1), checked["result"]):
+            check.observe("browser_open", json.dumps(result))
+        self.assertIn("Предлагаю", check.answer())
+
+    def test_malformed_structure_cannot_fall_back_to_flat_text(self):
+        check = AnomalyEvidence(f"Проверь аномалию заказа {ORDER}")
+        page = visible_ticket(ORDER)
+        page["tracker_order_table"]={"version":1,"order_ids":[ORDER,"70000042"]}
+        for result in (basket(TITLE_B), listing(T1), page):
+            check.observe("browser_open", json.dumps(result))
+        self.assertNotIn("Предлагаю", check.answer())

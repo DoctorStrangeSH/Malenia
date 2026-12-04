@@ -138,8 +138,15 @@ class AnomalyEvidence:
                 description = re.split(r"(?im)^[ \t]*(?:Комментарии(?:[ \t]+\d+)?|Комбинированный поиск)[ \t]*$", body, maxsplit=1)[0]
                 site = self._description_field(description, "Укажите СЦ, с которого вы обращаетесь")
                 variant = self._description_field(description, "Наименование товара")
-                orders = _tracker_table_orders(body)
-                order = next(iter(orders)) if len(orders) == 1 else None
+                if "tracker_order_table" in snapshot:
+                    table = snapshot["tracker_order_table"]
+                    orders = table.get("order_ids") if isinstance(table, dict) and table.get("version") == 1 else None
+                    order = orders[0] if (isinstance(orders, list) and len(orders) == 1
+                                          and isinstance(orders[0], str) and ORDER.fullmatch(orders[0])) else None
+                else:
+                    # Previews from an older extension may still carry explicit tab-separated headers.
+                    orders = _tracker_table_orders(body)
+                    order = next(iter(orders)) if len(orders) == 1 else None
                 if _DONE.search(description):
                     self.closed.add(key)
             elif re.search(r"(?im)^\s*(?:Тикет|Карточка)\s*:?\s+" + re.escape(key) + r"\s*$", body):

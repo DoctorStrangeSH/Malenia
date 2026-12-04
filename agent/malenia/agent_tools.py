@@ -269,7 +269,8 @@ class ToolBox:
                      "пользователем в расширении) и получить её текст и список элементов [N]. Используй, когда нужно самой "
                      "посмотреть данные в рабочей системе.",
                      _schema({"url": {**text, "description": "Полный адрес https://…"}}, ["url"]), "safe",
-                     lambda a: self._browser("open", {"url": str(a.get("url") or "")[:2000]}))
+                     lambda a: self._browser("open", {"url": str(a.get("url") or "")[:2000],
+                                                     **({"anomaly": True} if a.get("anomaly") is True else {})}))
             self.add("browser_read",
                      "Прочитать текущую страницу рабочей вкладки ещё раз (после загрузки или чтобы найти нужное). "
                      "focus — слова, вокруг которых показать текст (например номер заказа или «Наименование»).",
@@ -302,6 +303,9 @@ class ToolBox:
         "element_not_found": "Элемент [N] не найден — страница изменилась. Сделай browser_read и возьми новый номер.",
         "no_work_tab": "Рабочая вкладка ещё не открыта — сначала browser_open.",
         "login_required": "Сайт просит войти. Попроси пользователя войти в рабочей вкладке и повтори.",
+        "access_required": "Страница требует обоснования доступа. Маления ничего не вводит и не отправляет.",
+        "tracker_order_table_incomplete": "Таблица заказа в Трекере неполная. Результат не подтверждён.",
+        "tracker_order_table_ambiguous": "Нет одной однозначной таблицы с номером заказа. Результат не подтверждён.",
     }
 
     def _browser(self, action: str, args: dict) -> dict:
@@ -323,11 +327,15 @@ class ToolBox:
             lines.append(line)
         text = str(result.get("text") or "")
         page = {"url": result.get("url"), "title": result.get("title"), "text": text[:6000]}
+        table = result.get("tracker_order_table")
+        if args.get("anomaly") is True and isinstance(table, dict) and table.get("version") == 1:
+            page["tracker_order_table"] = table
         if len(text) > 6000:
             result["truncated"] = True
-        if re.search(r"доступ запрещ", text, re.I):
-            page["hint"] = ("На странице форма «Доступ запрещён». Как её пройти, описано в базе знаний: "
-                            "search_knowledge_base «Доступ запрещён тикет».")
+        if re.search(r"доступ запрещ[её]н", text, re.I):
+            if args.get("anomaly") is True:
+                raise ToolError(self.BROWSER_ERRORS["access_required"])
+            page["hint"] = self.BROWSER_ERRORS["access_required"]
         if result.get("truncated"):
             page["note"] = "Текст обрезан. Используй browser_read с focus, чтобы увидеть нужную часть."
         if lines:

@@ -67,6 +67,80 @@ const MaleniaBrowser = (() => {
   }
 
   // ---- functions injected into the page -------------------------------
+  // A narrow snapshot for a Tracker issue, not a dump of comments or controls.
+  function trackerAnomalyInPage() {
+    const url = new URL(location.href);
+    const key = url.pathname.slice(1);
+    if (url.protocol !== "https:" || !["st.yandex-team.ru","tracker.yandex-team.ru"].includes(url.hostname) ||
+        !/^(ANOMALIISC|BRAKSC)-[0-9]+$/.test(key)) return {error:"unsupported_anomaly_page"};
+    const clean = text => String(text || "").trim().replace(/\s+/g, " ");
+    const visible = el => {
+      const style = getComputedStyle(el);
+      return el.getClientRects().length > 0 && style.visibility !== "hidden" &&
+        !el.closest('[hidden],[aria-hidden="true"]');
+    };
+    const body = document.body?.innerText || "";
+    if (document.querySelector('input[type="password"]')) return {error:"login_required"};
+    if (/доступ запрещ[её]н|нет доступа к странице/i.test(body)) return {error:"access_required"};
+    const description = body.split(/^[ \t]*(?:Комментарии(?:[ \t]+[0-9]+)?|Комбинированный поиск)[ \t]*$/im, 1)[0];
+    const lines = description.split(/\r?\n/).map(clean).filter(Boolean);
+    if (!lines.includes(key)) return {error:"tracker_issue_unconfirmed"};
+    const field = name => {
+      const values = lines.flatMap((line, i) => line.startsWith(name) ?
+        [line.slice(name.length).trim() || lines[i + 1] || ""] : []);
+      return values.length === 1 && values[0] && values[0].length <= 360 ? values[0] : "";
+    };
+    const site = field("Укажите СЦ, с которого вы обращаетесь:");
+    const product = field("Наименование товара:");
+    if (!site || !product) return {error:"tracker_issue_fields_missing"};
+
+    function pairedWithHeading(table) {
+      // Allow small wrapper layers, not unrelated tables farther down the page.
+      for (let node = table, depth = 0; node && node !== document.body && depth < 4; node = node.parentElement, depth++) {
+        let before = node.previousElementSibling;
+        while (before && (!visible(before) || !clean(before.innerText))) before = before.previousElementSibling;
+        if (before) return clean(before.innerText).toLowerCase() === "комбинированный поиск";
+      }
+      return false;
+    }
+    const ids = new Set();
+    let recognized = 0;
+    for (const table of document.querySelectorAll('table,[role="table"],[role="grid"]')) {
+      if (!visible(table) || !pairedWithHeading(table)) continue;
+      const rows = Array.from(table.querySelectorAll('tr,[role="row"]'));
+      const declared = table.getAttribute("aria-rowcount");
+      if (rows.length < 2 || rows.length > 100 || rows.some(row => !visible(row)) ||
+          (declared !== null && Number(declared) !== rows.length)) return {error:"tracker_order_table_incomplete"};
+      const cells = row => Array.from(row.children).filter(cell =>
+        cell.matches('th,td,[role="columnheader"],[role="cell"],[role="gridcell"]'));
+      const header = cells(rows[0]);
+      const heading = header.map(cell => clean(cell.innerText).toLowerCase());
+      const col = heading.indexOf("идентификатор заказа");
+      if (col < 0) continue;
+      if (heading.lastIndexOf("идентификатор заказа") !== col || !heading.includes("баркод"))
+        return {error:"tracker_order_table_ambiguous"};
+      const simple = cell => !["colspan","rowspan","aria-colspan","aria-rowspan"].some(key =>
+        cell.hasAttribute(key) && cell.getAttribute(key) !== "1");
+      if (!header.every(cell => visible(cell) && simple(cell) && cell.matches('th,[role="columnheader"]')))
+        return {error:"tracker_order_table_ambiguous"};
+      recognized++;
+      for (const row of rows.slice(1)) {
+        const rowCells = cells(row);
+        if (rowCells.length !== header.length || !rowCells.every(cell => visible(cell) && simple(cell)))
+          return {error:"tracker_order_table_incomplete"};
+        const order = clean(rowCells[col].innerText);
+        if (!/^[0-9]{8,20}$/.test(order)) return {error:"tracker_order_table_incomplete"};
+        ids.add(order);
+      }
+    }
+    if (recognized !== 1 || ids.size !== 1) return {error:"tracker_order_table_ambiguous"};
+    const closed = lines.some(line => /^(Переоткрыть|(?:Статус: *)?Передан по маршруту)$/i.test(line));
+    return {url:url.origin+url.pathname,text:[key,
+      "Укажите СЦ, с которого вы обращаетесь:",site,"Наименование товара:",product,
+      ...(closed ? ["Переоткрыть"] : [])].join("\n"),
+      tracker_order_table:{version:1,order_ids:[...ids]}};
+  }
+
   function snapshotInPage(focus) {
     const visible = el => {
       const rect = el.getBoundingClientRect();
@@ -112,6 +186,9 @@ const MaleniaBrowser = (() => {
   function typeInPage(ref, value, submit) {
     const el = document.querySelector(`[data-malenia-ref="${ref}"]`);
     if (!el) return {error: "element_not_found"};
+    const dialog = el.closest('[role="dialog"],.modal,dialog,form');
+    if (el.matches('input[type="password"]') || dialog && /доступ запрещ[её]н/i.test(dialog.innerText || ""))
+      return {error: "access_required"};
     el.focus();
     if (el instanceof HTMLSelectElement) {
       const option = [...el.options].find(o => o.text.trim() === value || o.value === value);
@@ -141,20 +218,23 @@ const MaleniaBrowser = (() => {
     if (!el) return {error: "element_not_found"};
     const label = String(el.innerText || el.getAttribute("aria-label") || el.value || "").trim();
     const isLink = el.tagName === "A" || el.getAttribute("role") === "link" || el.getAttribute("role") === "tab";
-    // The access form ("Доступ запрещён" + ticket) is the one form Malenia may submit.
     const dialog = el.closest("[role=dialog],.modal,dialog,form");
-    const accessForm = dialog && /доступ запрещ|тикет/i.test(dialog.innerText || "");
-    if (!isLink && !accessForm && new RegExp(risky, "i").test(label)) return {error: "risky_button"};
+    if (dialog && /доступ запрещ[её]н/i.test(dialog.innerText || "")) return {error: "access_required"};
+    if (!isLink && new RegExp(risky, "i").test(label)) return {error: "risky_button"};
     el.scrollIntoView({block: "center"});
     el.click();
     return {ok: true};
   }
 
   // ---- actions ---------------------------------------------------------
-  async function read(tab, focus = "") {
+  async function read(tab, focus = "", anomaly = false) {
     if (/passport|login|auth|sso/i.test(new URL(tab.url).host + new URL(tab.url).pathname) && !await allowed(tab.url)) return {error: "login_required"};
     if (!await allowed(tab.url)) return {error: "site_not_allowed"};
-    const [frame] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: snapshotInPage, args: [focus]});
+    const url = new URL(tab.url);
+    const trackerIssue = anomaly && ["st.yandex-team.ru","tracker.yandex-team.ru"].includes(url.hostname)
+      && /^\/(ANOMALIISC|BRAKSC)-[0-9]+$/.test(url.pathname);
+    const [frame] = await chrome.scripting.executeScript({target: {tabId: tab.id},
+      func: trackerIssue ? trackerAnomalyInPage : snapshotInPage, args: trackerIssue ? [] : [focus]});
     return frame?.result || {error: "page_unreadable"};
   }
 
@@ -170,7 +250,7 @@ const MaleniaBrowser = (() => {
         if (tab) await chrome.tabs.update(tab.id, {url});
         else tab = await chrome.tabs.create({url, active: false});
         await chrome.storage.session.set({[TAB_KEY]: tab.id});
-        return read(await waitLoad(tab.id));
+        return read(await waitLoad(tab.id), "", args.anomaly === true);
       }
       const tab = await workTab();
       if (!tab) return {error: "no_work_tab"};
@@ -235,6 +315,6 @@ const MaleniaBrowser = (() => {
     } finally { looping = false; }
   }
 
-  return {perform, loop, snapshotInPage, typeInPage, clickInPage, RISKY};
+  return {perform, loop, trackerAnomalyInPage, snapshotInPage, typeInPage, clickInPage, RISKY};
 })();
 if (typeof module !== "undefined") module.exports = MaleniaBrowser;
