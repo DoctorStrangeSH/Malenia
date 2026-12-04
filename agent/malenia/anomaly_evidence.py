@@ -163,28 +163,68 @@ class AnomalyEvidence:
         distinct = {_norm(value) for value in values if value.strip()}
         return next(iter(distinct)) if len(distinct) == 1 else None
 
-    def answer(self) -> str:
-        intro = "Не подтверждено. "
+    def _unique_match(self) -> tuple[str | None, str | None, str | None]:
+        """Return a verified ticket and variant, or a reason to stop."""
         if not self.order:
-            return intro + "Укажите один полный номер заказа."
+            return None, None, "Укажите один полный номер заказа."
         if len(self.baskets) != 1:
-            return intro + "Нет полного однозначного состава заказа в карточке Asgard."
+            return None, None, "Нет полного однозначного состава заказа в карточке Asgard."
         if len(self.lists) != 1:
-            return intro + "Нет полного однозначного списка результатов Трекера по этому заказу."
+            return None, None, "Нет полного однозначного списка результатов Трекера по этому заказу."
         basket = next(iter(self.baskets))
         titles = [title for _, title in basket]
         candidates = sorted(key for key in next(iter(self.lists)) if _ALLOWED.fullmatch(key))
         expected = {(self.order, title, site) for title in titles if titles.count(title) == 1 for site in _SITES}
         exact = [key for key in candidates if len(self.cards.get(key, ())) == 1 and self.cards[key] <= expected]
         if len(exact) > 1:
-            return intro + "Подходят несколько карточек: " + ", ".join(exact) + ". Ничего не выбираю."
+            return None, None, "Подходят несколько карточек: " + ", ".join(exact) + ". Ничего не выбираю."
         if any(len(self.cards.get(key, ())) != 1 for key in candidates):
-            return intro + "Не у всех подходящих результатов проверены детали карточек."
+            return None, None, "Не у всех подходящих результатов проверены детали карточек."
         if not exact:
-            return intro + "В прочитанных карточках нет точного совпадения заказа, варианта и СЦ."
+            return None, None, "В прочитанных карточках нет точного совпадения заказа, варианта и СЦ."
         key = exact[0]
         if key in self.closed:
-            return intro + f"Совпадение найдено в уже закрытой карточке {key}. Повторных действий не предлагаю."
+            return None, None, f"Совпадение найдено в уже закрытой карточке {key}. Повторных действий не предлагаю."
         _, variant, _ = next(iter(self.cards[key]))
+        return key, variant, None
+
+    def answer(self) -> str:
+        key, variant, reason = self._unique_match()
+        if reason is not None:
+            return "Не подтверждено. " + reason
         return (f"Предлагаю «Аномалия»: [карточка {key}](https://st.yandex-team.ru/{key}). "
                 f"Совпали номер заказа {self.order}, вариант «{variant}» и СЦ Дзержинский. Ничего не изменено.")
+
+    def routing_draft(self, inventory_rows: list[dict], *, ticket_state: dict) -> dict | None:
+        """Read-only plan. Inputs must come from fresh, verified source snapshots.
+
+        Missing comments coverage, an unverified transition, or an already
+        identified ticket blocks the plan. Never sends a comment or changes a ticket.
+        """
+        key, _, reason = self._unique_match()
+        if reason is not None or not key or not self.order:
+            return None
+        if not isinstance(ticket_state, dict) or not isinstance(inventory_rows, list):
+            return None
+        if any(not isinstance(row, dict) for row in inventory_rows):
+            return None
+        if (ticket_state.get("key") != key
+                or ticket_state.get("comments_complete") is not True
+                or ticket_state.get("already_identified") is not False
+                or ticket_state.get("status_verified") is not True
+                or ticket_state.get("transition_label") != "Передан по маршруту"):
+            return None
+        matches = [row for row in inventory_rows if row.get("order_id") == self.order]
+        if len(matches) != 1:
+            return None
+        cargo = matches[0].get("cargo_place")
+        if (not isinstance(cargo, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", cargo)
+                or sum(row.get("cargo_place") == cargo for row in inventory_rows) != 1):
+            return None
+        return {
+            "ticket": key,
+            "comment": f"Опознан с помощью инвента. Грузоместо: {cargo}",
+            "transition": "Передан по маршруту",
+            "order_number": self.order,
+            "read_only": True,
+        }

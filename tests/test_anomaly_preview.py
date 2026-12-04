@@ -181,3 +181,43 @@ class StructuredBridgeTests(RunBase):
         for result in (basket(TITLE_B), listing(T1), page):
             check.observe("browser_open", json.dumps(result))
         self.assertNotIn("Предлагаю", check.answer())
+
+class RoutingDraftTests(RunBase):
+    def exact(self, *pages):
+        verdict = AnomalyEvidence(f"Проверь аномалию заказа {ORDER}")
+        for page in pages:
+            verdict.observe("browser_read", json.dumps(page))
+        return verdict
+
+    def setUp(self):
+        super().setUp()
+        self.rows = [{"order_id": ORDER, "cargo_place": "000607151"}]
+        self.state = {"key": T1, "comments_complete": True, "already_identified": False,
+                      "status_verified": True, "transition_label": "Передан по маршруту"}
+        self.pages = (basket(TITLE_B), listing(T1), visible_ticket(ORDER))
+
+    def test_uses_cargo_only_in_comment_and_order_only_for_transition(self):
+        draft = self.exact(*self.pages).routing_draft(self.rows, ticket_state=self.state)
+        self.assertEqual(draft, {"ticket": T1,
+                                "comment": "Опознан с помощью инвента. Грузоместо: 000607151",
+                                "transition": "Передан по маршруту", "order_number": ORDER,
+                                "read_only": True})
+
+    def test_refuses_identified_incomplete_or_wrong_state(self):
+        for change in ({"already_identified": True}, {"already_identified": None},
+                       {"comments_complete": False}, {"status_verified": False},
+                       {"transition_label": "Закрыть"}, {"key": T2}):
+            with self.subTest(change=change):
+                self.assertIsNone(self.exact(*self.pages).routing_draft(
+                    self.rows, ticket_state={**self.state, **change}))
+
+    def test_refuses_incomplete_conflicting_or_closed_matches(self):
+        for pages in (self.pages[:-1], (*self.pages, detail(variant="Другое")),
+                      (basket(TITLE_B), listing(T1), visible_ticket(ORDER, closed=True))):
+            self.assertIsNone(self.exact(*pages).routing_draft(self.rows, ticket_state=self.state))
+
+    def test_refuses_unbound_or_ambiguous_inventory_rows(self):
+        for rows in ([], self.rows * 2, [{"order_id": ORDER, "cargo_place": 607151}],
+                     [{"order_id": ORDER.lstrip("0"), "cargo_place": "000607151"}],
+                     self.rows + [{"order_id": "00070000042", "cargo_place": "000607151"}]):
+            self.assertIsNone(self.exact(*self.pages).routing_draft(rows, ticket_state=self.state))
