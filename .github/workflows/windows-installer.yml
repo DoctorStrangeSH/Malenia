@@ -2,7 +2,7 @@ name: Windows installer
 
 on:
   push:
-    branches: ["main", "feat/desktop-shell"]
+    branches: ["main", "feat/desktop-shell", "codex/malenia-browser-evidence"]
     paths:
       - "agent/**"
       - "browser-extension/**"
