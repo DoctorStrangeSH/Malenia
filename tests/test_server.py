@@ -255,6 +255,26 @@ class LocalApiTests(unittest.TestCase):
         self.assertEqual([call[0] for call in self.google_sheets.calls], ["active"])
         self.assertIsNone(self.store.claim_browser_audit())
 
+    def test_inventory_year_only_affects_read_only_identification_preview(self):
+        url = "https://docs.google.com/spreadsheets/d/" + "a" * 24 + "/edit?gid=123"
+        read = self.google_sheets.read_active_sheet
+        def archive(*args):
+            source = read(*args)
+            other = list(source["values"][1])
+            other[:3] = ["2025-09-12", "LO-2", "P-2"]
+            return {**source, "sheet_title": "03.10 (Архив)", "gid_selected": True,
+                    "values": source["values"] + [other]}
+        self.google_sheets.read_active_sheet = archive
+        path = "/v1/integrations/google-sheets/analyze-active"
+        self.assertEqual(self.api(path, {"spreadsheet_url": url, "inventory_year": "2026"})[0], 422)
+        self.assertEqual(self.google_sheets.calls, [])
+        code, result = self.api(path, {"spreadsheet_url": url, "inventory_year": 2026})
+        self.assertEqual(code, 200)
+        self.assertIsNone(result["analysis"]["sheet_inventory_date"])
+        self.assertEqual(result["analysis"]["identification"]["inventory_date"], "2026-10-03")
+        self.assertEqual(result["analysis"]["identification"]["ready"], 2)
+        self.assertEqual([c[0] for c in self.google_sheets.calls], ["active"])
+
     def test_google_sheet_edits_require_preview_then_one_time_approval(self):
         preview = {"spreadsheet_id": "a" * 24, "range": "Orders!A1:A1",
                    "values": [["approved value"]]}

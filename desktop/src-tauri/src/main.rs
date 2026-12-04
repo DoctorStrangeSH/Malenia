@@ -658,15 +658,18 @@ async fn connect_google_sheets(
 }
 
 #[tauri::command]
-async fn analyze_active_inventa(state: State<'_, AgentState>, spreadsheet_url: String) -> Result<Value, String> {
+async fn analyze_active_inventa(state: State<'_, AgentState>, spreadsheet_url: String, inventory_year: Option<u16>) -> Result<Value, String> {
     if spreadsheet_url.len() > 2048 || !spreadsheet_url.starts_with("https://docs.google.com/spreadsheets/d/") {
         return Err("Отклонена ссылка: выберите таблицу Google Sheets.".to_string());
     }
     let token = state.token.lock().map_err(|_| "Состояние агента недоступно".to_string())?
         .clone().ok_or_else(|| "Сначала запустите агента".to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        api_post_json(&token, "/v1/integrations/google-sheets/analyze-active",
-            serde_json::json!({"spreadsheet_url": spreadsheet_url}), Duration::from_secs(60))
+        let mut payload = serde_json::json!({"spreadsheet_url": spreadsheet_url});
+        if let Some(year) = inventory_year {
+            payload["inventory_year"] = serde_json::json!(year);
+        }
+        api_post_json(&token, "/v1/integrations/google-sheets/analyze-active", payload, Duration::from_secs(60))
     }).await.map_err(|_| "Не удалось проанализировать ИНВенту".to_string())?
 }
 

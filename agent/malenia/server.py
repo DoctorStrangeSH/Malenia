@@ -290,8 +290,12 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                 payload = self._read_json(4096)
                 if payload is None:
                     return
-                if set(payload) - {"spreadsheet_url", "gid"} or not isinstance(payload.get("spreadsheet_url"), str):
+                if set(payload) - {"spreadsheet_url", "gid", "inventory_year"} or not isinstance(payload.get("spreadsheet_url"), str):
                     self._send(422, {"error": "invalid_google_sheets_active_url"})
+                    return
+                year = payload.get("inventory_year")
+                if "inventory_year" in payload and (type(year) is not int or not 1900 <= year <= 2199):
+                    self._send(422, {"error": "invalid_inventory_year"})
                     return
                 try:
                     source = sheets.read_active_sheet(payload["spreadsheet_url"], payload.get("gid"))
@@ -301,7 +305,7 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                     # The ordinary UI gets counts, not all order/cargo identifiers.
                     report["identification"] = build_identification_queue(
                         source["values"], source["sheet_title"],
-                        explicit_tab=source.get("gid_selected") is True)["summary"]
+                        explicit_tab=source.get("gid_selected") is True, confirmed_year=year)["summary"]
                     self._send(200, {"source": {key: source[key] for key in (
                         "spreadsheet_id", "spreadsheet_title", "sheet_title", "sheet_id",
                         "range", "gid_selected") } | {"available_sheets": source.get("available_sheets", [])}, "analysis": report,

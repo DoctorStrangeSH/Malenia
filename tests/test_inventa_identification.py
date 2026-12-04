@@ -46,6 +46,23 @@ class IdentificationIntakeTests(unittest.TestCase):
             "unknown_order_format": 1, "missing_or_ambiguous_cargo": 2, "missing_exact_order": 1})
         self.assertEqual([r["source_row"] for r in result["review_rows"]], list(range(2, 8)))
 
+    def test_confirmed_year_is_used_only_for_selected_sheet_and_does_not_override_verified_year(self):
+        records = [HEADER, row("00070000041", "BOX1", "2025-09-29"),
+                   row("00070000042", "BOX2", "2026-09-29")]
+        report = build_identification_queue(records, "03.10 (Архив)", explicit_tab=True,
+                                            confirmed_year=2026)
+        self.assertEqual(report["summary"]["inventory_date"], "2026-10-03")
+        self.assertEqual(report["summary"]["ready"], 2)
+        self.assertFalse(build_identification_queue(records, "03.10", explicit_tab=False,
+                                                    confirmed_year=2026)["queue"])
+        with self.assertRaisesRegex(ValueError, "inventory_year_conflict"):
+            build_identification_queue(records, "03.10.2025", explicit_tab=True, confirmed_year=2026)
+        with self.assertRaisesRegex(ValueError, "inventory_year_conflict"):
+            build_identification_queue(records[:2], "03.10", explicit_tab=True, confirmed_year=2026)
+        for invalid in (True, "2026", 9999):
+            with self.assertRaisesRegex(ValueError, "invalid_inventory_year"):
+                build_identification_queue(records, "03.10", explicit_tab=True, confirmed_year=invalid)
+
     def test_entire_thousand_row_sheet_is_prepared_once(self):
         rows = [HEADER] + [row(f"{n:011d}", f"BOX-{n:04d}") for n in range(1, 1001)]
         result = build_identification_queue(rows, "03.10", explicit_tab=True)

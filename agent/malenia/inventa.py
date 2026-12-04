@@ -121,7 +121,8 @@ def _iso_inventory_date(value: Any) -> str | None:
     return None
 
 
-def _inventory_day_from_title(title: str, rows: list[list[Any]], date_col: int | None) -> str | None:
+def _inventory_day_from_title(title: str, rows: list[list[Any]], date_col: int | None,
+                              *, confirmed_year: int | None = None) -> str | None:
     """Sheet name determines day/month; row dates may only disambiguate its year."""
     name = title.strip().casefold()
     numeric = re.search(r"(?<!\d)(\d{1,2})[./-](\d{1,2})(?:[./-](\d{4}))?(?!\d)", name)
@@ -149,9 +150,14 @@ def _inventory_day_from_title(title: str, rows: list[list[Any]], date_col: int |
                     matches.add(int(parsed[:4]))
         if not matches and len(years) == 1:
             matches = years
-        if len(matches) != 1:
-            return None
-        year = matches.pop()
+        if len(matches) == 1:
+            year = matches.pop()
+        else:
+            year = confirmed_year
+    if year is None:
+        return None
+    if confirmed_year is not None and confirmed_year != year:
+        raise ValueError("inventory_year_conflict")
     try:
         return date(year, month, day).isoformat()
     except ValueError:

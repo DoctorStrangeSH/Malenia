@@ -15,9 +15,12 @@ _ORDER_ROUTES = (
 _CARGO = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 
 
-def build_identification_queue(rows: list[list], title: str, *, explicit_tab: bool) -> dict:
+def build_identification_queue(rows: list[list], title: str, *, explicit_tab: bool,
+                               confirmed_year: int | None = None) -> dict:
     """Use only the selected sheet, preserve exact IDs, and never guess ambiguous rows."""
     empty = {"ready": 0, "review": 0, "routes": {}, "reasons": {}, "read_only": True}
+    if confirmed_year is not None and (type(confirmed_year) is not int or not 1900 <= confirmed_year <= 2199):
+        raise ValueError("invalid_inventory_year")
     if explicit_tab is not True:
         return {"summary": {**empty, "blocker": "select_tab"}, "queue": [], "review_rows": []}
     if not isinstance(rows, list) or len(rows) > 10000:
@@ -27,7 +30,7 @@ def build_identification_queue(rows: list[list], title: str, *, explicit_tab: bo
         if len(header_matches(rows[header], name)) > 1:
             return {"summary": {**empty, "blocker": "ambiguous_columns"}, "queue": [], "review_rows": []}
     data = rows[header + 1:]
-    day = _inventory_day_from_title(title, data, columns.get("date"))
+    day = _inventory_day_from_title(title, data, columns.get("date"), confirmed_year=confirmed_year)
     if day is None:
         return {"summary": {**empty, "blocker": "unverified_date"}, "queue": [], "review_rows": []}
 
@@ -72,5 +75,6 @@ def build_identification_queue(rows: list[list], title: str, *, explicit_tab: bo
                       "inventory_date": day, "route": route, "search_key": search_key})
         routes[route] += 1
     return {"summary": {**empty, "ready": len(queue), "review": len(review_rows),
-                        "routes": dict(routes), "reasons": dict(reasons), "blocker": None},
+                        "routes": dict(routes), "reasons": dict(reasons), "blocker": None,
+                        "inventory_date": day},
             "queue": queue, "review_rows": review_rows}

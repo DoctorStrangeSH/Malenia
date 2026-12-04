@@ -288,6 +288,7 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
   const [sheetError,setSheetError]=useState("");
   const [sheetNotice,setSheetNotice]=useState("");
   const [inventaReport,setInventaReport]=useState<any|null>(null);
+  const [inventaReportUrl,setInventaReportUrl]=useState("");
 
   const refreshSheetsStatus=useCallback(async()=>{
     if(!connected){setSheetsStatus({connected:false,status:"agent_stopped",error:null});return;}
@@ -324,16 +325,17 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
     }catch(error){setSheetError(String(error));}
     finally{setBusy(false);}
   };
-  const analyzeActiveInventa=async()=>{
-    setBusy(true);setSheetError("");setSheetNotice("");setInventaReport(null);
+  const analyzeActiveInventa=async(inventoryYear?:number)=>{
+    setBusy(true);setSheetError("");setSheetNotice("");
+    if(inventoryYear===undefined)setInventaReport(null);
     const activeTab=sheetUrl?{url:sheetUrl}:undefined;
     if(!activeTab){setSheetError("Не найдена переданная вкладка Google Sheets. Открой инвентаризацию в браузере и поделись этой вкладкой через Browser Bridge.");setBusy(false);return;}
     const spreadsheetUrl=activeTab.url;
     try{
-      const result=await invoke<any>("analyze_active_inventa",{spreadsheetUrl});
-      setInventaReport(result);
+      const result=await invoke<any>("analyze_active_inventa",{spreadsheetUrl,inventoryYear});
+      setInventaReport(result);setInventaReportUrl(spreadsheetUrl);
       setSheetNotice("Инвентаризация прочитана. Анализ выполнен без изменения исходной таблицы.");
-    }catch(error){setSheetError(String(error));}
+    }catch(error){setSheetError(String(error).includes("inventory_year_conflict")?"Указанный год не совпадает с подтверждённой датой листа.":String(error));}
     finally{setBusy(false);}
   };
   const sheetsAuthorized=sheetsStatus.status==="authorized"||sheetsStatus.connected;
@@ -352,7 +354,7 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
     let cancelled=false;setLoadingSheets(true);
     invoke<any>("analyze_active_inventa",{spreadsheetUrl:sheetUrl}).then(report=>{
       if(cancelled)return;
-      setInventaReport(report);setSheetError("");
+      setInventaReport(report);setInventaReportUrl(sheetUrl);setSheetError("");
       const base=sheetUrl.split("?")[0];
       setSheetOptions((report.source.available_sheets||[]).map((sheet:{id:number;title:string})=>({url:base+"?gid="+sheet.id,title:sheet.title})));
     }).catch(error=>{if(!cancelled)setSheetError(String(error));}).finally(()=>{if(!cancelled)setLoadingSheets(false);});
@@ -374,16 +376,18 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
     {mode==="work"?<article className="panel inventa-workbench" aria-label="Инвентаризация">
       <InventaMode/>
       <div className="workbench-heading"><div><h2>Проверка листа</h2><p>Сначала DataLens, затем Asgard для остальных заказов.</p></div><span className={"workbench-status "+(runBusy?"working":"")}>{runBusy?"В процессе":runState.phase==="completed"?"Завершено":"Инвентаризация"}</span></div>
-      <label>Таблица и лист<select value={sheetUrl} disabled={runBusy} onChange={e=>{onSelectSheet(e.target.value);setClarifiedYear("");}}>
+      <label>Таблица и лист<select value={sheetUrl} disabled={runBusy||busy} onChange={e=>{onSelectSheet(e.target.value);setClarifiedYear("");}}>
         {!sheetTabs.length?<option value="">Передай вкладку инвентаризации через расширение</option>:null}
         {sheetTabs.filter(tab=>!sheetOptions.some(sheet=>sheet.url===tab.url)).map(tab=><option value={tab.url} key={tab.id}>{tab.title} · открытый лист</option>)}
         {sheetOptions.map(sheet=><option value={sheet.url} key={sheet.url}>{sheet.title}</option>)}
       </select></label>
       {inventaReport?.analysis.sheet_inventory_date?<p>Дата листа: <b>{inventaReport.analysis.sheet_inventory_date}</b></p>:null}
-      {inventaReport?.analysis.identification?<div className="sources-notice">
+      {inventaReportUrl===sheetUrl&&inventaReport?.analysis.identification?<div className="sources-notice">
         <b>Подготовка к опознанию</b>{inventaReport.analysis.identification.blocker?
           <p>{({select_tab:"Выбери точную вкладку Инвента.",ambiguous_columns:"В листе есть неоднозначные заголовки.",unverified_date:"Не удалось подтвердить дату листа."} as Record<string,string>)[inventaReport.analysis.identification.blocker]||"Лист пока не готов к опознанию."}</p>:
-          <p>Готовы к поиску: {inventaReport.analysis.identification.ready} · Нужна проверка исходных данных: {inventaReport.analysis.identification.review}. Asgard и Трекер ещё не проверялись.</p>}
+          <p>Дата опознания: {inventaReport.analysis.identification.inventory_date}. Готовы к поиску: {inventaReport.analysis.identification.ready} · Нужна проверка исходных данных: {inventaReport.analysis.identification.review}. Asgard и Трекер ещё не проверялись.</p>}
+        {inventaReport.analysis.identification.blocker==="unverified_date"&&sheetUrl&&!loadingSheets?
+          <InventoryYearPreview key={sheetUrl} busy={busy||runBusy} run={year=>void analyzeActiveInventa(year)}/>:null}
       </div>:null}
       {!sheetsAuthorized?<div className="work-empty"><Plug size={24}/><b>Подключите Google Sheets</b><p>Это нужно для чтения инвентаризации и сохранения результатов.</p><button className="secondary" onClick={onOpenConnections}>Настроить подключение <ArrowUpRight size={15}/></button></div>:!sheetUrl?<div className="work-empty"><Globe2 size={24}/><b>Передайте таблицу из браузера</b><p>Откройте инвентаризацию → расширение Малении → «Использовать эту вкладку».</p></div>:null}
       {needsYear?<label>Уточни только год для листа «{selectedTitle}»<input type="number" min="1900" max="9999" value={clarifiedYear} onChange={e=>setClarifiedYear(e.target.value)}/><small>День и месяц уже взяты из названия. В данных листа не нашлось однозначного года.</small></label>:null}
@@ -454,6 +458,16 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
     </WorkspaceDialog>:null}
     </div>:null}
   </section>;
+}
+
+function InventoryYearPreview({busy,run}:{busy:boolean;run:(year:number)=>void}){
+  const [year,setYear]=useState("");
+  const valid=/^(19|20|21)[0-9]{2}$/.test(year);
+  return <form onSubmit={e=>{e.preventDefault();if(valid&&!busy)run(Number(year));}}>
+    <label>Год листа <input type="text" inputMode="numeric" value={year} maxLength={4}
+      disabled={busy} onChange={e=>setYear(e.target.value)} /></label>{" "}
+    <button type="submit" className="secondary" disabled={busy||!valid}>Уточнить год для опознания</button>
+  </form>;
 }
 
 function Setting({icon,title,text,value,action}:{icon:ReactNode;title:string;text:string;value:string;action?:ReactNode}){return <div className="panel setting"><div className="setting-icon">{icon}</div><h3>{title}</h3><p>{text}</p><div className="setting-bottom"><b>{value}</b>{action}</div></div>;}
