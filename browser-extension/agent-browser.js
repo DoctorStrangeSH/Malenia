@@ -238,10 +238,102 @@ const MaleniaBrowser = (() => {
     return frame?.result || {error: "page_unreadable"};
   }
 
+  // Only an ordinary, explicit GET search. This does not fill or submit forms.
+  // Unknown SPA controls are not substituted by a guessed private endpoint.
+  function directAsgardInPage(stage, order, expectedUrl) {
+    if (location.origin !== "https://asgard.market.yandex-team.ru" || location.href !== expectedUrl ||
+        !/^[0-9]{8,20}$/.test(order)) return {error:"asgard_navigation_unconfirmed"};
+    const body = document.body?.innerText || "";
+    if (/доступ запрещ[её]н|нет доступа к странице|укажите обоснование/i.test(body))
+      return {error:"access_required"};
+    if (document.querySelector('input[type="password"]')) return {error:"login_required"};
+    const clean = text => String(text || "").trim().replace(/\s+/g," ");
+    const visible = el => el.getClientRects().length > 0 && !el.closest('[hidden],[aria-hidden="true"]');
+    if (stage === "search") {
+      const fields = [...document.querySelectorAll("main form input, [role=main] form input")]
+        .filter(el => visible(el) && !el.disabled && !el.readOnly && ["text","search","number"].includes(el.type)
+          && /^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(el.name)
+          && /^(?:Заказы|Номер заказа|ID заказа)$/i.test(clean(el.getAttribute("aria-label") ||
+            el.labels?.[0]?.innerText || el.placeholder)));
+      if (fields.length !== 1) return {error:"asgard_search_form_unconfirmed"};
+      const {form, name, type} = fields[0];
+      if (!form || form.method !== "get" || (type === "number" && order.startsWith("0")) ||
+          form.closest('dialog,[role=dialog]') || [...form.elements].some(el=>el!==fields[0] && el.name))
+        return {error:"asgard_search_form_unconfirmed"};
+      const action = new URL(form.action,location.href);
+      if (action.origin !== location.origin || action.pathname !== location.pathname || action.search || action.hash ||
+          action.username || action.password) return {error:"asgard_search_form_unconfirmed"};
+      action.searchParams.set(name,order);
+      return {url:action.href};
+    }
+    if (stage === "result") {
+      if (!body.split(/\r?\n/).some(line=>/^Заказы$/i.test(clean(line))))
+        return {error:"asgard_results_unconfirmed"};
+      const candidates = [];
+      for (const table of document.querySelectorAll("main table, [role=main] table")) {
+        if (!visible(table)) continue;
+        const headers = [...table.querySelectorAll("thead th")].map(el=>clean(el.innerText));
+        const indexes = headers.flatMap((h,i)=>/^(?:Заказ|Номер заказа|ID заказа)$/i.test(h)?[i]:[]);
+        if (indexes.length !== 1) continue;
+        for (const row of table.querySelectorAll("tbody tr")) {
+          const cell = row.cells[indexes[0]];
+          if (!cell || !visible(cell) || !visible(row) || clean(cell.innerText) !== order) continue;
+          const links = [...cell.querySelectorAll("a[href]")].filter(visible);
+          if (links.length!==1) return {error:"asgard_results_unconfirmed"};
+          const target = new URL(links[0].href);
+          if (target.origin!==location.origin || target.username || target.password || target.hash ||
+              target.search || !/^\/(?:order|orders)\/[0-9]+\/?$/.test(target.pathname))
+            return {error:"asgard_results_unconfirmed"};
+          candidates.push(target.href);
+        }
+      }
+      return candidates.length===1 ? {url:candidates[0]} : {error:"asgard_results_unconfirmed"};
+    }
+    if (stage !== "card") return {error:"unknown_action"};
+    const lines = body.split(/\r?\n/).map(line=>line.trim());
+    const headings = lines.filter(line=>/^(?:RU\s+)?Заказ\s+[0-9]{8,20}$/i.test(line));
+    const at = lines.indexOf("Состав заказа"), end = lines.indexOf("Комментарии по заказу");
+    if (headings.length !== 1 || headings[0].split(/\s+/).at(-1) !== order ||
+        at < 0 || end <= at || lines.lastIndexOf("Состав заказа")!==at)
+      return {error:"asgard_order_unconfirmed"};
+    const text = [headings[0],...lines.slice(at,end),"Комментарии по заказу"].join("\n");
+    if (text.length > 6000) return {error:"asgard_order_unconfirmed"};
+    return {url:location.href,text};
+  }
+
+  async function lookupDirectAsgard(args) {
+    const order = args.order;
+    let url;
+    try { url = new URL(args.search_url); } catch { return {error:"invalid_asgard_search_url"}; }
+    if (typeof order !== "string" || !/^[0-9]{8,20}$/.test(order) ||
+        url.origin !== "https://asgard.market.yandex-team.ru" || url.username || url.password || url.search || url.hash)
+      return {error:"invalid_asgard_search_url"};
+    if (!await allowed(url.href)) return {error:"site_not_allowed"};
+    const tab = await chrome.tabs.create({url:url.href,active:false});
+    try {
+      const stage = async (label, href) => {
+        const loaded = await waitLoad(tab.id,8000);
+        if (loaded.url !== href) return {error:"asgard_navigation_unconfirmed"};
+        if (!await allowed(loaded.url)) return {error:"site_not_allowed"};
+        const [frame] = await chrome.scripting.executeScript({target:{tabId:tab.id},
+          func:directAsgardInPage,args:[label,order,href]});
+        return frame?.result || {error:"page_unreadable"};
+      };
+      const search = await stage("search",url.href);
+      if (search.error) return search;
+      await chrome.tabs.update(tab.id,{url:search.url});
+      const result = await stage("result",search.url);
+      if (result.error) return result;
+      await chrome.tabs.update(tab.id,{url:result.url});
+      return await stage("card",result.url);
+    } finally { try { await chrome.tabs.remove(tab.id); } catch {} }
+  }
+
   async function perform(command) {
     try {
       const args = command.args || {};
       if (command.action === "read_shared") return await readShared(args);
+      if (command.action === "lookup_direct_asgard") return await lookupDirectAsgard(args);
       if (!["open","read","back","type","click"].includes(command.action)) return {error:"unknown_action"};
       if (command.action === "open") {
         const url = String(args.url || "");

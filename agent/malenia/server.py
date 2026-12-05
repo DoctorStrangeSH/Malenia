@@ -315,6 +315,26 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                     self._send(422, {"error": code})
                 return
 
+            if parsed.path == "/v1/integrations/google-sheets/preview-direct-order":
+                payload = self._read_json(4096)
+                if payload is None:
+                    return
+                if (set(payload) - {"spreadsheet_url", "gid", "source_row", "search_url", "inventory_year"}
+                        or not isinstance(payload.get("spreadsheet_url"), str)):
+                    self._send(422, {"error": "invalid_direct_order_preview"})
+                    return
+                try:
+                    source = sheets.read_active_sheet(payload["spreadsheet_url"], payload.get("gid"))
+                    from .direct_order_preview import direct_order_preview
+                    preview = direct_order_preview(source, payload.get("source_row"),
+                        payload.get("search_url"), services.browser,
+                        confirmed_year=payload.get("inventory_year"))
+                    self._send(200, {"preview": preview})
+                except (GoogleSheetsError, ValueError) as error:
+                    code = error.code if isinstance(error, GoogleSheetsError) else str(error)
+                    self._send(422, {"error": code})
+                return
+
             if parsed.path == "/v1/integrations/google-sheets/reset-order-batch":
                 payload = self._read_json(4096)
                 if payload is None:
