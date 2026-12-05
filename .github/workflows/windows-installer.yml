@@ -2,7 +2,7 @@ name: Windows installer
 
 on:
   push:
-    branches: ["main", "feat/desktop-shell", "codex/malenia-browser-evidence", "codex/malenia-shared-tab-read", "codex/malenia-anomaly-structured", "codex/malenia-inventory-access-draft", "codex/malenia-inventory-identification", "codex/malenia-direct-asgard-preview", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-workbench-benchmark"]
+    branches: ["main", "feat/desktop-shell", "codex/malenia-browser-evidence", "codex/malenia-shared-tab-read", "codex/malenia-anomaly-structured", "codex/malenia-inventory-access-draft", "codex/malenia-inventory-identification", "codex/malenia-direct-asgard-preview", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-workbench-benchmark", "codex/malenia-workbench-perf-ab"]
     paths:
       - "agent/**"
       - "browser-extension/**"
@@ -174,6 +174,33 @@ jobs:
         working-directory: desktop
         run: npm install
 
+      - name: Build reviewed pre-optimization desktop for paired comparison
+        if: github.ref == 'refs/heads/codex/malenia-workbench-perf-ab'
+        shell: pwsh
+        run: |
+          $baseline = "c45979ef1199810a5bf8690dcfa339ae5c4d26d8"
+          $appFiles = @("desktop/src/App.tsx", "desktop/src/inventaRun.ts", "desktop/src-tauri/src/main.rs")
+          git fetch --no-tags --depth=1 origin $baseline
+          if ($LASTEXITCODE -ne 0) { throw "Baseline fetch failed" }
+          $stage = Join-Path $env:RUNNER_TEMP "malenia-perf-before"
+          New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+          try {
+            git restore --source=$baseline --worktree -- @appFiles
+            if ($LASTEXITCODE -ne 0) { throw "Baseline restore failed" }
+            git diff --quiet $baseline -- desktop agent browser-extension pyproject.toml
+            if ($LASTEXITCODE -ne 0) { throw "Product source no longer matches the reviewed baseline" }
+            npm --prefix desktop run tauri -- build --no-bundle
+            if ($LASTEXITCODE -ne 0) { throw "Baseline desktop build failed" }
+            $release = (Resolve-Path "desktop/src-tauri/target/release").Path
+            Copy-Item -LiteralPath "$release/Malenia.exe" -Destination $stage -ErrorAction Stop
+            Copy-Item -LiteralPath "$release/resources" -Destination $stage -Recurse -ErrorAction Stop
+          } finally {
+            git restore --source=HEAD --worktree -- @appFiles
+            if ($LASTEXITCODE -ne 0) { throw "Candidate restore failed" }
+          }
+          git diff --quiet HEAD -- desktop agent browser-extension pyproject.toml
+          if ($LASTEXITCODE -ne 0) { throw "Candidate worktree was not restored" }
+
       - name: Build NSIS installer
         working-directory: desktop
         run: npm run tauri -- build --bundles nsis
@@ -202,6 +229,29 @@ jobs:
         with:
           name: malenia-desktop-perf
           path: ${{ runner.temp }}/malenia-desktop-perf.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Run three interleaved before/after pairs on this runner
+        if: github.ref == 'refs/heads/codex/malenia-workbench-perf-ab'
+        shell: pwsh
+        run: |
+          python -m pip install psutil==7.2.2
+          if ($LASTEXITCODE -ne 0) { throw "Perf probe dependency installation failed" }
+          python -m unittest discover -s tests -p "test_*desktop_perf*.py" -v
+          if ($LASTEXITCODE -ne 0) { throw "Perf probe tests failed" }
+          $before = Join-Path $env:RUNNER_TEMP "malenia-perf-before/Malenia.exe"
+          $after = (Resolve-Path "desktop/src-tauri/target/release/Malenia.exe").Path
+          $report = Join-Path $env:RUNNER_TEMP "malenia-desktop-perf-ab.json"
+          python packaging/compare_desktop_perf.py $before $after $report
+          if ($LASTEXITCODE -ne 0) { throw "Paired performance probe failed" }
+
+      - name: Upload paired Windows performance report
+        if: github.ref == 'refs/heads/codex/malenia-workbench-perf-ab'
+        uses: actions/upload-artifact@v4
+        with:
+          name: malenia-desktop-perf-ab
+          path: ${{ runner.temp }}/malenia-desktop-perf-ab.json
           if-no-files-found: error
           retention-days: 14
 
