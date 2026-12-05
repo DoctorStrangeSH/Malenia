@@ -36,6 +36,7 @@ fs.mkdirSync(output,{recursive:true});
     if(command==="connect_google_sheets"){state.authorized=true;return "Google подключён";}
     if(command==="analyze_active_inventa")return {source:{spreadsheet_title:"ИНВента",sheet_title:args.spreadsheetUrl.endsWith("2")?"16.11.2026":"15.11.2026",available_sheets:[{id:1,title:"15.11.2026"},{id:2,title:"16.11.2026"}]},analysis:{identification:{inventory_date:args.spreadsheetUrl.endsWith("2")?"2026-11-16":"2026-11-15",ready:38,review:2,blocker:null,routes:{direct:37}},sheet_inventory_date:args.spreadsheetUrl.endsWith("2")?"2026-11-16":"2026-11-15",rows_analyzed:40,status_counts:{"Найден":20},duplicate_order_ids:[],invalid_date_rows:[],invalid_cost_rows:[],missing_ticket_rows:[],missing_required:{}}};
     if(command==="preview_inventory_lookup"){
+      if(state.lookupFixture)return {preview:state.lookupFixture};
       if(state.deferLookup)await new Promise(resolve=>{state.releaseLookup=resolve;});
       if(state.unknownWrite&&args.writeProduct)return {preview:{outcome:"exact_match",source_row:2,tracker_checked:true,candidates_checked:1,sheet_write:"naming_write_unconfirmed"}};
     return {preview:{outcome:args.afterRow===0?"exact_match":"no_more_direct_orders",source_row:args.afterRow===0?2:null,tracker_checked:args.afterRow===0,candidates_checked:1,sheet_write:args.writeProduct&&args.afterRow===0?"name_saved":undefined,products:args.afterRow===0?[{title:"Тестовый товар (Вариант А)",ssku:"70001"}]:[],ticket_url:args.afterRow===0?"https://st.yandex-team.ru/ANOMALIISC-901":null}};
@@ -344,6 +345,27 @@ fs.mkdirSync(output,{recursive:true});
   const savedFields=await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith("malenia:inventory-lookup:v1:")).map(key=>[key,JSON.parse(localStorage.getItem(key))]));
   assert.ok(savedFields.every(([key,value])=>/^[a-f0-9]{64}$/.test(key.split(":").at(-1))&&
       !["products","ticket_url","spreadsheetUrl","order"].some(field=>field in value)));
+  // A blocked Tracker still shows that Asgard was verified, but cannot advance.
+  const evidence=lookup.getByText("Сверка не подтверждена",{exact:true});
+  await page.evaluate(()=>{window.__uiMock.lookupFixture={outcome:"access_required",source_row:2,
+    tracker_checked:false,blocked_source:"tracker",products:[{title:"Тестовый товар",ssku:"14"}]};});
+  await lookup.getByRole("button",{name:"Повторить проверку",exact:true}).click();
+  await evidence.waitFor();
+  await lookup.getByText("Состав заказа подтверждён",{exact:true}).waitFor();
+  await lookup.getByText("Без записи",{exact:true}).waitFor();
+  assert.equal(await lookup.getByRole("button",{name:"Проверить следующий заказ",exact:true}).count(),0);
+  await lookup.getByText(/оставь строку непроверенной/).waitFor();
+  await page.screenshot({path:path.join(output,"inventory-tracker-blocked.png"),fullPage:true});
+  // An unknown new receipt must not be rendered as no changes or bypass review.
+  await previous.check();
+  await page.evaluate(()=>{window.__uiMock.lookupFixture={outcome:"exact_match",source_row:2,
+    tracker_checked:true,candidates_checked:1,sheet_write:"new_unknown_receipt"};});
+  await lookup.getByRole("button",{name:"Проверить и заполнить строку",exact:true}).click();
+  await lookup.getByText("Запись не подтверждена",{exact:true}).waitFor();
+  assert.equal(await lookup.getByText("Без изменений",{exact:true}).count(),0);
+  assert.equal(await lookup.getByRole("button",{name:"Проверить следующий заказ",exact:true}).isDisabled(),true);
+  await lookup.getByRole("button",{name:"Я проверил ячейку",exact:true}).click();
+  await page.evaluate(()=>{delete window.__uiMock.lookupFixture;});
   // A different sheet has its own checkpoint.
   await select.selectOption({label:"15.11.2026"});
   await lookup.getByRole("button",{name:"Проверить один заказ",exact:true}).waitFor();

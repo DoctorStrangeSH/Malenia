@@ -2,7 +2,7 @@ name: Desktop checks
 
 on:
   push:
-    branches: ["main", "feat/**", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-workbench-1", "codex/malenia-workbench-resume", "codex/malenia-workbench-lightweight"]
+    branches: ["main", "feat/**", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-workbench-1", "codex/malenia-workbench-resume", "codex/malenia-workbench-lightweight", "codex/malenia-inventory-feedback"]
   pull_request:
     branches: ["main"]
 
@@ -74,7 +74,7 @@ jobs:
           path: ${{ runner.temp }}/malenia-ui/*.png
           if-no-files-found: ignore
       - name: Test whole-sheet automatic continuation and pause
-        run: node --test tests/inventa_run.test.cjs tests/inventory_checkpoint.test.cjs
+        run: node --test tests/inventa_run.test.cjs tests/inventory_checkpoint.test.cjs tests/inventory_lookup_result.test.cjs
       - name: Test desktop-triggered browser audit dispatch
         run: node --test tests/browser_desktop_dispatch.test.cjs
       - name: Test permission panel rendering
