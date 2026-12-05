@@ -2,7 +2,7 @@ name: Desktop checks
 
 on:
   push:
-    branches: ["main", "feat/**", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-workbench-1", "codex/malenia-workbench-resume", "codex/malenia-workbench-lightweight", "codex/malenia-inventory-feedback"]
+    branches: ["main", "feat/**", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-workbench-1", "codex/malenia-workbench-resume", "codex/malenia-workbench-lightweight", "codex/malenia-inventory-feedback", "codex/malenia-assistant-home"]
   pull_request:
     branches: ["main"]
 
