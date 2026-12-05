@@ -130,6 +130,16 @@ test('desktop audit launch is a real command with visible queued and running sta
   assert.match(native, /\/v1\/browser\/audit-job/);
 });
 
+test('inventory progress uses only the existing read-only job endpoint',()=>{
+  const native=fs.readFileSync(path.resolve(__dirname,'../desktop/src-tauri/src/main.rs'),'utf8');
+  const run=fs.readFileSync(path.resolve(__dirname,'../desktop/src/inventaRun.ts'),'utf8');
+  assert.match(native,/fn current_browser_audit_job[^}]*api_get\(token, "\/v1\/browser\/audit-job"\)/);
+  assert.match(native,/fn get_browser_audit_job[^}]*current_browser_audit_job\(&token\)/);
+  assert.match(native,/tauri::generate_handler!\[[^\]]*get_browser_audit_job/);
+  assert.match(run,/"get_browser_audit_job"/);
+  assert.doesNotMatch(run,/"get_dashboard"/);
+});
+
 test('browser workspace displays safe progress without order identifiers',()=>{
   assert.match(app,/data-testid="browser-audit-progress"/);
   assert.match(app,/job\.completed_sources/);

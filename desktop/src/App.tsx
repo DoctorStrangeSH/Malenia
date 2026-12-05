@@ -113,14 +113,45 @@ export default function App(){
   useEffect(()=>{if(connected){void loadConversations();void loadProjects();}},[connected,loadConversations,loadProjects]);
   const loadConversationsRef=useRef(loadConversations);loadConversationsRef.current=loadConversations;
 
-  const refresh=useCallback(async()=>{
+  const dashboardRead=useRef<Promise<void>|null>(null);
+  const dashboardFollowUp=useRef<Promise<void>|null>(null);
+  const readDashboard=useCallback(async()=>{
     try{const result=await invoke<Dashboard>("get_dashboard");setData(result);setError("");}
-    catch(reason){setData(null);if(String(reason)!=="Агент не запущен")setError(String(reason));}
+    catch(reason){setData(null);setError(String(reason)==="Агент не запущен"?"":String(reason));}
   },[]);
-  useEffect(()=>{void refresh();const id=window.setInterval(()=>void refresh(),3000);return()=>window.clearInterval(id);},[refresh]);
+  const refresh=useCallback((fresh=true):Promise<void>=>{
+    const active=dashboardRead.current;
+    if(active){
+      if(!fresh)return active;
+      // Explicit actions need a snapshot started after the action, not the
+      // older background request. Coalesce multiple pending requests.
+      if(!dashboardFollowUp.current){
+        dashboardFollowUp.current=active.then(()=>{
+          dashboardFollowUp.current=null;
+          return refresh();
+        });
+      }
+      return dashboardFollowUp.current;
+    }
+    const running=readDashboard().finally(()=>{dashboardRead.current=null;});
+    dashboardRead.current=running;
+    return running;
+  },[readDashboard]);
+  useEffect(()=>{
+    let timer:number|undefined;
+    const sync=()=>{
+      window.clearInterval(timer);
+      if(document.hidden)return;
+      void refresh(false);
+      timer=window.setInterval(()=>{if(!document.hidden)void refresh(false);},3000);
+    };
+    sync();
+    document.addEventListener("visibilitychange",sync);
+    return()=>{window.clearInterval(timer);document.removeEventListener("visibilitychange",sync);};
+  },[refresh]);
 
   const runAgent=async()=>{setBusy(true);setError("");try{const message=await invoke<string>("start_agent");setNotice(message);await refresh();}catch(e){setError(String(e));}finally{setBusy(false);}};
-  const stopAgent=async()=>{setBusy(true);try{setNotice(await invoke<string>("stop_agent"));setData(null);}catch(e){setError(String(e));}finally{setBusy(false);}};
+  const stopAgent=async()=>{setBusy(true);try{setNotice(await invoke<string>("stop_agent"));await refresh();}catch(e){setError(String(e));}finally{setBusy(false);}};
   const addTask=async()=>{if(!title.trim())return;setBusy(true);try{await invoke("create_task",{title:title.trim(),description});setTitle("");setDescription("");setComposer(false);setNotice("План сохранён");await refresh();}catch(e){setError(String(e));}finally{setBusy(false);}};
   const cancelTask=async(id:string)=>{try{await invoke("cancel_task",{taskId:id});setNotice("План убран из списка");await refresh();}catch(e){setError(String(e));}};
   const decidePermission=async(request:PermissionRequest,decision:PermissionDecision)=>{
