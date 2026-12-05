@@ -32,7 +32,11 @@ fs.mkdirSync(output,{recursive:true});
     if(command==="get_google_sheets_status")return {connected:state.authorized,status:state.authorized?"authorized":"not_connected",error:null};
     if(command==="connect_google_sheets"){state.authorized=true;return "Google подключён";}
     if(command==="analyze_active_inventa")return {source:{spreadsheet_title:"ИНВента",sheet_title:args.spreadsheetUrl.endsWith("2")?"16.11.2026":"15.11.2026",available_sheets:[{id:1,title:"15.11.2026"},{id:2,title:"16.11.2026"}]},analysis:{identification:{inventory_date:args.spreadsheetUrl.endsWith("2")?"2026-11-16":"2026-11-15",ready:38,review:2,blocker:null,routes:{direct:37}},sheet_inventory_date:args.spreadsheetUrl.endsWith("2")?"2026-11-16":"2026-11-15",rows_analyzed:40,status_counts:{"Найден":20},duplicate_order_ids:[],invalid_date_rows:[],invalid_cost_rows:[],missing_ticket_rows:[],missing_required:{}}};
-    if(command==="preview_inventory_lookup")return {preview:{outcome:args.afterRow===0?"exact_match":"no_more_direct_orders",source_row:args.afterRow===0?2:null,tracker_checked:args.afterRow===0,candidates_checked:1,sheet_write:args.writeProduct&&args.afterRow===0?"name_saved":undefined,products:args.afterRow===0?[{title:"Тестовый товар (Вариант А)",ssku:"70001"}]:[],ticket_url:args.afterRow===0?"https://st.yandex-team.ru/ANOMALIISC-901":null}};
+    if(command==="preview_inventory_lookup"){
+      if(state.deferLookup)await new Promise(resolve=>{state.releaseLookup=resolve;});
+      if(state.unknownWrite&&args.writeProduct)return {preview:{outcome:"exact_match",source_row:2,tracker_checked:true,candidates_checked:1,sheet_write:"naming_write_unconfirmed"}};
+    return {preview:{outcome:args.afterRow===0?"exact_match":"no_more_direct_orders",source_row:args.afterRow===0?2:null,tracker_checked:args.afterRow===0,candidates_checked:1,sheet_write:args.writeProduct&&args.afterRow===0?"name_saved":undefined,products:args.afterRow===0?[{title:"Тестовый товар (Вариант А)",ssku:"70001"}]:[],ticket_url:args.afterRow===0?"https://st.yandex-team.ru/ANOMALIISC-901":null}};
+    }
     if(command==="check_inventa_order_batch"){state.job={job_id:"ui-job",status:"pending"};return {job:state.job,queued_orders:20,eligible_orders:20,batch_start:0,batch_end:20,remaining_orders:0};}
     if(command==="cancel_browser_audit"){state.job=null;return {};}
     if(command==="reset_inventa_order_batch")return {};
@@ -57,8 +61,10 @@ fs.mkdirSync(output,{recursive:true});
      if(p.startsWith("/v1/assistant/runs/11111111-2222-4333-8444-555555555555")){const r=state.run;return {run_id:"x",next:3,done:true,error:null,result:r,events:[{type:"started",conversation_id:r.conversation_id,user_message:r.user_message},{type:"step",id:"s1",tool:"web_search",label:"Ищу в интернете",status:"done"},{type:"delta",text:r.message.content}]};}
      if(p.startsWith("/v1/ai/hardware"))return {hardware:{ram_gb:16,gpu:null,vram_gb:0,cpu_threads:8,os:"Windows",recommendation:{tier:"cpu-16",label:"16 ГБ",models:["qwen3.5:4b"],note:""}},installed:[],ollama_running:false,pull:{status:"idle",model:null,completed:0,total:0,error:null}};
      if(p==="/v1/assistant/memories")return {memories:[]};
+     if(p==="/v1/assistant/projects"&&state.projectUnavailable)throw "offline";
      if(p==="/v1/assistant/projects"){state.projects=state.projects||[];if(args.method==="POST"){const pr={id:"aaaaaaaa-0000-4000-8000-00000000000"+(state.projects.length+1),name:args.body.name,instructions:args.body.instructions,kb_scope:args.body.kb_scope,created_at:"",updated_at:""};state.projects.push(pr);return {project:pr};}return {projects:state.projects};}
      if(p==="/v1/assistant/kb/sync")return {...state.kb,documents:34,sections:813,last_sync:"2026-11-24T10:00:00Z",items:[{path:"05-Операционные-инструкции/INVENTORY_PRODUCT_NAMING.md",title:"Наименования товаров",type:"operational-instruction",status:"active"}],status:{state:"done",error:null}};
+     if(p==="/v1/assistant/kb"&&state.kbUnavailable)throw "offline";
      if(p==="/v1/assistant/kb"){if(args.method==="POST"){state.kb={...state.kb,...args.body,has_token:state.kb.has_token||!!args.body.token};delete state.kb.token;}return state.kb;}
      if(p==="/v1/ai/detect-key")return {provider:"gigachat"};
      if(p==="/v1/assistant/workspace")return {path:"C:\\Users\\demo\\Documents\\Маления"};
@@ -167,7 +173,12 @@ fs.mkdirSync(output,{recursive:true});
       "inventory lookup stays stacked inside its panel at width "+width);
   }
   await page.setViewportSize({width:1440,height:1000});
+  assert.equal(await lookup.getByText("Источники поиска",{exact:true}).evaluate(el=>el.parentElement.open),false);
+  await page.evaluate(()=>{window.__uiMock.deferLookup=true;});
   await lookup.getByRole("button",{name:"Проверить один заказ",exact:true}).click();
+  await lookup.getByRole("progressbar",{name:"Сверка заказа выполняется"}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Начать проверку",exact:true}).isDisabled(),true);
+  await page.evaluate(()=>{window.__uiMock.deferLookup=false;window.__uiMock.releaseLookup();});
   await lookup.getByText("Тестовый товар (Вариант А) · SSKU 70001").waitFor();
   await lookup.getByRole("link",{name:"Открыть найденный тикет"}).waitFor();
   await lookup.getByRole("button",{name:"Проверить следующий заказ"}).click();
@@ -179,6 +190,13 @@ fs.mkdirSync(output,{recursive:true});
   assert.deepEqual(lookupCalls.map(x=>[x.afterRow,x.writeProduct]),[[0,false],[2,false],[0,true]]);
   assert.ok(lookupCalls.every(x=>x.spreadsheetUrl.endsWith("gid=2")&&x.inventoryYear===2026&&
      x.searchUrl.endsWith("/orders")&&x.trackerUrl.endsWith("/search")));
+  await page.evaluate(()=>{window.__uiMock.unknownWrite=true;});
+  await lookup.getByRole("button",{name:"Повторить проверку",exact:true}).click();
+  await lookup.getByRole("alert").getByText(/результат записи неизвестен/).waitFor();
+  assert.equal(await lookup.getByRole("button",{name:"Повторить проверку",exact:true}).isDisabled(),true);
+  assert.equal(await lookup.getByRole("button",{name:"Проверить следующий заказ",exact:true}).isDisabled(),true);
+  await lookup.getByRole("checkbox",{name:"Записывать результат в выбранный лист"}).uncheck();
+  assert.equal(await lookup.getByRole("button",{name:"Проверить один заказ",exact:true}).isEnabled(),true);
   await select.selectOption({label:"15.11.2026"});
   await lookup.getByRole("button",{name:"Проверить один заказ",exact:true}).waitFor();
   await select.selectOption({label:"16.11.2026"});
@@ -206,21 +224,37 @@ fs.mkdirSync(output,{recursive:true});
   page.once("dialog",dialog=>dialog.dismiss());
   await page.getByRole("button",{name:"Начать заново",exact:true}).click();
   assert.equal(await page.evaluate(()=>window.__uiMock.calls.filter(x=>x.command==="reset_inventa_order_batch").length),0);
+  await page.getByRole("radio",{name:/Правила \+ Маления/}).click();
   page.once("dialog",dialog=>dialog.accept());
   await page.getByRole("button",{name:"Начать заново",exact:true}).click();
   await page.getByRole("button",{name:"Приостановить",exact:true}).waitFor();
   await page.evaluate(()=>{window.__uiMock.job.status="completed";});
   await page.getByText("Проверка завершена",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Разобрать спорные строки в чате"}).waitFor();
+  assert.equal(await select.isVisible(),true);
   const queued=await page.evaluate(()=>window.__uiMock.calls.filter(x=>x.command==="check_inventa_order_batch"));
   assert.equal(queued.length,2);
   assert.ok(queued.every(x=>x.args.spreadsheetUrl.endsWith("gid=2")));
   await page.screenshot({path:path.join(output,"inventa-modes.png"),fullPage:true});
+  await page.getByText("Обсудить задачу в чате",{exact:true}).click();
+  const priorRuns=await page.evaluate(()=>window.__uiMock.calls.filter(x=>x.args?.path==="/v1/assistant/runs").length);
+  await page.evaluate(()=>{window.__uiMock.kbUnavailable=true;});
+  await page.getByRole("button",{name:/Статусы с Маленией/}).click();
+  await page.getByText(/Не удалось проверить базу знаний/).waitFor();
+  assert.equal(await page.evaluate(()=>window.__uiMock.calls.filter(x=>x.args?.path==="/v1/assistant/runs").length),priorRuns);
+  await page.evaluate(()=>{window.__uiMock.kbUnavailable=false;});
   // Without a knowledge base Malenia would guess: the app sends the user to connect it first.
   await page.getByRole("button",{name:/Статусы с Маленией/}).click();
   await page.getByText(/База знаний пока пуста/).waitFor();
   await page.evaluate(()=>{window.__uiMock.kb.documents=34;});
   await mainNav.getByRole("button",{name:"Инструменты",exact:true}).click();
   await openInventory();
+  await page.getByText("Обсудить задачу в чате",{exact:true}).click();
+  await page.evaluate(()=>{window.__uiMock.projectUnavailable=true;});
+  await page.getByRole("button",{name:/Статусы с Маленией/}).click();
+  await page.getByText(/Не удалось подтвердить проект/).waitFor();
+  assert.equal(await page.evaluate(()=>window.__uiMock.calls.filter(x=>x.args?.path==="/v1/assistant/runs").length),priorRuns);
+  await page.evaluate(()=>{window.__uiMock.projectUnavailable=false;});
   // Hand the rest to Malenia: a new chat in the "Инвентаризация" project with the task.
   await page.getByRole("button",{name:/Статусы с Маленией/}).click();
   await page.getByLabel("Сообщение",{exact:true}).waitFor();
