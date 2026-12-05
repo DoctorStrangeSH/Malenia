@@ -2,7 +2,7 @@ name: Windows installer
 
 on:
   push:
-    branches: ["main", "feat/desktop-shell", "codex/malenia-browser-evidence", "codex/malenia-shared-tab-read", "codex/malenia-anomaly-structured", "codex/malenia-inventory-access-draft", "codex/malenia-inventory-identification", "codex/malenia-direct-asgard-preview", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form"]
+    branches: ["main", "feat/desktop-shell", "codex/malenia-browser-evidence", "codex/malenia-shared-tab-read", "codex/malenia-anomaly-structured", "codex/malenia-inventory-access-draft", "codex/malenia-inventory-identification", "codex/malenia-direct-asgard-preview", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-workbench-benchmark"]
     paths:
       - "agent/**"
       - "browser-extension/**"
@@ -12,6 +12,11 @@ on:
       - "pyproject.toml"
       - ".github/workflows/windows-installer.yml"
   workflow_dispatch:
+    inputs:
+      measure_idle:
+        description: "Measure startup and idle memory/CPU on the disposable Windows runner"
+        type: boolean
+        default: false
 
 permissions:
   # "write" only to publish a release from main (used by in-app updates).
@@ -175,10 +180,30 @@ jobs:
 
       - name: Verify single desktop instance
         shell: powershell
+        env:
+          PERF_PROBE: ${{ github.ref == 'refs/heads/codex/malenia-workbench-benchmark' || (github.event_name == 'workflow_dispatch' && inputs.measure_idle) }}
         run: |
           $desktopExe = (Resolve-Path "desktop/src-tauri/target/release/Malenia.exe").Path
-          python packaging/smoke_test_desktop_instance.py $desktopExe
+          if ($env:PERF_PROBE -eq "true") {
+            python -m pip install psutil==7.2.2
+            if ($LASTEXITCODE -ne 0) { throw "Perf probe dependency installation failed" }
+            python -m unittest discover -s tests -p test_desktop_perf_probe.py -v
+            if ($LASTEXITCODE -ne 0) { throw "Perf probe unit tests failed" }
+            $report = Join-Path $env:RUNNER_TEMP "malenia-desktop-perf.json"
+            python packaging/smoke_test_desktop_instance.py $desktopExe --perf-json $report
+          } else {
+            python packaging/smoke_test_desktop_instance.py $desktopExe
+          }
           if ($LASTEXITCODE -ne 0) { throw "Malenia single-instance smoke test failed" }
+
+      - name: Upload optional Windows performance report
+        if: github.ref == 'refs/heads/codex/malenia-workbench-benchmark' || (github.event_name == 'workflow_dispatch' && inputs.measure_idle)
+        uses: actions/upload-artifact@v4
+        with:
+          name: malenia-desktop-perf
+          path: ${{ runner.temp }}/malenia-desktop-perf.json
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Verify installed resources and locked-agent upgrade
         run: python packaging/smoke_test_installer_upgrade.py
