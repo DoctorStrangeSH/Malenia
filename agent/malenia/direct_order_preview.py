@@ -44,7 +44,10 @@ def _lookup_asgard(source, row_number, search_url, browser, *, confirmed_year=No
     if isinstance(error, str) and error in {"access_required", "login_required", "site_not_allowed",
                                             "asgard_search_form_unconfirmed", "asgard_results_unconfirmed",
                                             "asgard_navigation_unconfirmed", "extension_not_connected",
-                                            "browser_timeout", "unknown_action"}:
+                                            "browser_timeout", "unknown_action",
+                                            "asgard_shared_tab_required", "asgard_shared_tab_changed",
+                                            "asgard_order_field_unconfirmed", "asgard_search_section_unconfirmed",
+                                            "asgard_search_filters_present", "asgard_search_control_ambiguous"}:
         return done({**base, "outcome": error}, row)
     body = result.get("text")
     if isinstance(body, str) and BLOCKED.search(body):

@@ -23,6 +23,10 @@
       ['st.yandex-team.ru','tracker.yandex-team.ru'].includes(host)?'product_lookup':'';
     button.disabled=false;
   }).catch(()=>{title.textContent='Открой рабочую HTTPS-вкладку и нажми расширение на ней.';});
+  roleSelect.addEventListener('change',()=>{
+    if(roleSelect.value==='product_lookup'&&active&&new URL(active.url).hostname==='asgard.market.yandex-team.ru')
+      show('Маления выполнит обычный поиск в этой вкладке Asgard, когда ты запустишь сверку.');
+  });
   button.addEventListener('click',async()=>{
     if(!active||!roles.includes(roleSelect.value)){show('Выбери назначение этой вкладки.');return;}
     button.disabled=true;
@@ -37,9 +41,21 @@
         }
         const granted=await chrome.permissions.request({origins:[source.origin+'/*']});
         if(!granted){show('Разрешение на чтение сайта не предоставлено.');return;}
+        let binding=null;
+        if(asgard){
+          const current=await chrome.tabs.get(active.id);
+          if(current.url!==active.url||current.incognito){show('Вкладка Asgard изменилась. Выбери её заново.');return;}
+          const [frame]=await chrome.scripting.executeScript({target:{tabId:active.id,frameIds:[0]},
+            func:expected=>location.href===expected&&!document.querySelector('input[type="password"]'),
+            args:[active.url]});
+          if(!frame?.result||!frame.documentId){show('Не удалось подтвердить открытую страницу Asgard.');return;}
+          binding={id:active.id,url:active.url,documentId:frame.documentId,expires:Date.now()+15*60*1000};
+        }
         const response=await sendNativeMessage({type:'share_active_tab',request_id:crypto.randomUUID(),tab:sanitizedTab(active)});
         if(!response?.ok)throw Error('share_failed');
-        show('Поиск и сверка товара: вкладка передана в Малению.');return;
+        if(binding)await chrome.storage.session.set({maleniaInventoryAsgardTab:binding});
+        show(binding?'Asgard подключён: при запуске сверки Маления выполнит обычный поиск прямо в этой вкладке. Разрешение на 15 минут.':
+          'Поиск и сверка товара: вкладка передана в Малению.');return;
       }
       // Request within the click handler, before awaiting other operations.
       const allowed=await chrome.permissions.request({origins:[new URL(url).origin+'/*']});
