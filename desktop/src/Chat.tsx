@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ArrowUp, Bookmark, Brain, Check, CircleAlert, Copy, FileText, GraduationCap, Globe2, Image as ImageIcon, LoaderCircle, Lock,
-  Mail, ListChecks, Lightbulb, Mic, PanelRight, Paperclip, Pencil, Play, RotateCcw, Square, ThumbsDown, ThumbsUp, Wrench, X,
+  Database, ListChecks, Mic, PanelRight, Paperclip, Pencil, Play, RotateCcw, Square, SlidersHorizontal, ThumbsDown, ThumbsUp, X,
 } from "lucide-react";
 import { api, providerLabel, type AgentAction, type Attachment, type ChatMessage, type ConversationDetail, type Project, type ProvidersInfo, type RunState, type RunStep } from "./api";
 import { downloadText, Markdown } from "./Markdown";
@@ -19,6 +19,8 @@ type Props = {
   onClearInstruction: () => void;
   onOpenSettings: () => void;
   onOpenTools: () => void;
+  onOpenInventory?: () => void;
+  work?: { phase:"waiting"|"running"|"pausing"|"paused"; processed:number; total:number };
   onUiAction: (action: AgentAction) => void;
   visible?: boolean;
   compact?: boolean;
@@ -69,14 +71,6 @@ async function readFile(file: File): Promise<Attachment> {
   }
   return { name, mime: file.type, size: file.size, data: original.split(",", 2)[1] ?? "" };
 }
-
-const SUGGESTIONS = [
-  { icon: <GraduationCap size={18} />, title: "Научить навыку", text: "Запомни, как я делаю ежедневный отчёт: " },
-  { icon: <ListChecks size={18} />, title: "Спланировать день", text: "Помоги составить план рабочего дня с приоритетами" },
-  { icon: <Mail size={18} />, title: "Написать письмо", text: "Напиши вежливое письмо коллеге с просьбой прислать отчёт до пятницы" },
-  { icon: <Lightbulb size={18} />, title: "Объяснить простыми словами", text: "Объясни простыми словами, как работает " },
-  { icon: <Globe2 size={18} />, title: "Найти в интернете", text: "Найди свежие новости о " },
-];
 
 const openLink = (url: string) => { void invoke("open_search_source", { url }).catch(() => undefined); };
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -370,22 +364,33 @@ export function Chat(props: Props) {
     onDrop={event => { event.preventDefault(); setDragging(false); if (event.dataTransfer.files.length) void addFiles(event.dataTransfer.files); }}>
     {dragging ? <div className="drop-overlay"><Paperclip size={28} /><b>Отпустите, чтобы прикрепить</b><small>Фото, Excel, Word, PDF, текст</small></div> : null}
     <h1 className="visually-hidden">Ассистент</h1>
+    {props.work&&props.onOpenInventory?<div className="assistant-work" aria-label="Текущая работа">
+      <span className="assistant-work-icon"><ListChecks size={18}/></span>
+      <div><small>Текущая работа</small><b>Проверка инвентаризации</b></div>
+      <span className="assistant-work-state"><span>{props.work.phase==="paused"?"На паузе":props.work.phase==="pausing"?"Останавливается":props.work.phase==="waiting"?"Готовит проверку":"Выполняется"}</span>
+        {props.work.total>0?<small>{props.work.processed} из {props.work.total}</small>:null}</span>
+      <button className="secondary" onClick={props.onOpenInventory}>Открыть</button>
+    </div>:null}
     {connected && loadedChat && loadedChat.id === conversationId ? <TaskCheckpoint key={loadedChat.id}
       id={loadedChat.id} initial={loadedChat.checkpoint ?? null} busy={busy} hasDraft={!!(draft.trim() || files.length)}
       onDraft={text => { setPrivateMode(true); setDraft(text); inputRef.current?.focus(); }} onChanged={onChanged} /> : null}
     <div className="chat-scroll" ref={listRef} onScroll={event => { const el = event.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
-      {empty ? <div className="chat-welcome">
-        <Logo size={56} className="chat-logo" />
-        <h2>{props.project ? props.project.name : "Чем помочь?"}</h2>
-        <p>{props.project ? "Новый чат в проекте: Маления учтёт его инструкции и базу знаний." : "Я Маления — ваша помощница для работы и не только. Пишите, спрашивайте, поручайте."}</p>
-        {connected && providers && !cloudReady && !localReady ? <button className="setup-hint" onClick={props.onOpenSettings}>
-          <Brain size={18} /><span><b>Настройте модель для Малении</b><small>Скачайте локальную модель под вашу видеокарту или подключите бесплатный GigaChat — это пара минут.</small></span>
-        </button> : null}
-        <div className="suggestions">
-          {SUGGESTIONS.map(item => <button key={item.title} onClick={() => { setDraft(item.text); inputRef.current?.focus(); }}>
-            {item.icon}<b>{item.title}</b><small>{item.text}</small></button>)}
-          <button onClick={props.onOpenTools}><Wrench size={18} /><b>Рабочие инструменты</b><small>Инвентаризация, проверка заказов</small></button>
+      {empty ? <div className="chat-welcome assistant-home">
+        <div className="assistant-hero">
+          <Logo size={58} className="chat-logo" />
+          <div className="assistant-kicker">{props.project?"Новый чат в проекте":"ТВОЯ ПОМОЩНИЦА"}</div>
+          <h2>{props.project ? props.project.name : "Я Маления. Чем помочь?"}</h2>
+          <p>{props.project ? "Учту инструкции и базу знаний этого проекта." : "Опиши задачу, приложи файл или открой рабочую проверку."}</p>
+          {connected && providers && !cloudReady && !localReady ? <button className="setup-hint" onClick={props.onOpenSettings}>
+            <Brain size={18} /><span><b>Подключить модель</b><small>Для ответов в чате выбери локальную или облачную модель.</small></span>
+          </button> : null}
         </div>
+        {!props.compact?<div className="assistant-actions" aria-label="Быстрые действия">
+          <button onClick={props.onOpenInventory??props.onOpenTools}><Database size={19}/><span><b>Инвентаризация</b><small>Открыть рабочую проверку</small></span></button>
+          <button disabled={!connected} onClick={()=>fileRef.current?.click()}><Paperclip size={19}/><span><b>Разобрать файл</b><small>Выбрать файл для чата</small></span></button>
+          <button disabled={!connected||busy||!!draft.trim()} onClick={()=>{setDraft("Помоги составить план рабочего дня с приоритетами");inputRef.current?.focus();}}>
+            <ListChecks size={19}/><span><b>Составить план</b><small>Подставить запрос в чат</small></span></button>
+        </div>:null}
       </div> : <div className="chat-thread">
         {messages.map((message, index) => <Message key={message.id} message={message} onRate={rate} onDecide={decide}
           busy={busy} last={index === messages.length - 1} onRegenerate={() => void regenerate()} onEdit={text => void edit(message, text)}
@@ -421,8 +426,8 @@ export function Chat(props: Props) {
           {file.preview ? null : <span>{file.loading ? "Загружается…" : file.name}</span>}
           <button aria-label={`Убрать ${file.name}`} onClick={() => setFiles(current => current.filter((_, i) => i !== index))}><X size={12} /></button>
         </span>)}</div> : null}
-        <textarea ref={inputRef} aria-label="Сообщение" rows={1} value={draft} disabled={!connected}
-          placeholder={connected ? (privateMode ? "Приватный вопрос — останется на ваших компьютерах…" : "Спросите что угодно…") : "Маления запускается…"}
+        <textarea ref={inputRef} aria-label="Сообщение" title="Enter: отправить. Shift+Enter: новая строка." rows={1} value={draft} disabled={!connected}
+          placeholder={connected ? (privateMode ? "Сообщение без облачной модели…" : "Расскажи, что нужно сделать…") : "Маления запускается…"}
           onChange={event => setDraft(event.target.value)}
           onPaste={event => { const pasted = Array.from(event.clipboardData.files); if (pasted.length) { event.preventDefault(); void addFiles(pasted); } }}
           onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); } }} />
@@ -435,17 +440,29 @@ export function Chat(props: Props) {
           {voice === "installing" ? <span className="voice-note">Скачиваю распознавание речи… {Math.round(voiceProgress * 100)}%</span> : null}
           {voice === "transcribing" ? <span className="voice-note">Распознаю…</span> : null}
           <button className="icon-btn" aria-label="Приложить файл" title="Фото, Excel, Word, PDF, текст — до 12 МБ" disabled={!connected} onClick={() => fileRef.current?.click()}><Paperclip size={17} /></button>
-          <button className={"chip-toggle" + (useWeb && !privateMode ? " on" : "")} disabled={privateMode} aria-pressed={useWeb && !privateMode}
-            title="Разрешить искать в интернете, когда нужно" onClick={() => setUseWeb(value => !value)}><Globe2 size={14} />Интернет</button>
           <button className={"chip-toggle" + (privateMode ? " on private" : "")} aria-pressed={privateMode}
-            title="Только локальная модель или ваш сервер, без облака" onClick={() => setPrivateMode(!privateMode)}><Lock size={14} />Приватно</button>
-          <span className="composer-model">{privateMode ? "Локально" : providers ? (cloudReady && providers.mode !== "local" ? "Облако + резерв" : providers.local_model ? providers.local_model.replace(/:latest$/, "") : "Локальная модель") : ""}</span>
+            title="Только локальная модель или ваш сервер, без облака" onClick={() => setPrivateMode(!privateMode)}><Lock size={14} />{privateMode?"Приватно включено":"Приватно"}</button>
+          <details className="composer-options"
+            onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))event.currentTarget.open=false;}}
+            onKeyDown={event=>{
+              if(event.key==="Escape"&&event.currentTarget.open){
+                event.preventDefault();event.stopPropagation();event.currentTarget.open=false;
+                event.currentTarget.querySelector("summary")?.focus();
+              }
+            }}>
+            <summary aria-label="Параметры сообщения" title="Параметры сообщения"><SlidersHorizontal size={16} /></summary>
+            <div className="composer-options-menu">
+              <button className={"chip-toggle" + (useWeb && !privateMode ? " on" : "")} disabled={privateMode} aria-pressed={useWeb && !privateMode}
+                title="Разрешить искать в интернете, когда нужно" onClick={() => setUseWeb(value => !value)}><Globe2 size={14} />Интернет</button>
+              <small>{privateMode?"Облачная модель и поиск отключены.":useWeb?"Поиск разрешён, если он нужен для ответа.":"Поиск в интернете выключен для запроса."}</small>
+            </div>
+          </details>
           {busy ? <button className="send stop" aria-label="Остановить" title="Остановить (Esc)" onClick={stop}><Square size={14} /></button>
             : <button className="send" aria-label="Отправить" disabled={(!draft.trim() && !files.length) || !connected || files.some(f => f.loading)} onClick={() => void send()}>
               <ArrowUp size={18} /></button>}
         </div>
       </div>
-      <small className="composer-note">Маления может ошибаться. Важные факты проверяйте. Enter — отправить, Shift+Enter — новая строка, Esc — остановить. Файлы и скриншоты можно перетащить или вставить (Ctrl+V).</small>
+      <small className="composer-note">Маления может ошибаться. Важные факты лучше перепроверить.</small>
     </div>
   </section>;
 }

@@ -172,6 +172,9 @@ export default function App(){
   const openChat=(id:string|null)=>{setConversationId(id);setPage("ai");};
   const removeConversation=async(id:string)=>{if(!window.confirm("Удалить этот диалог?"))return;try{await api("DELETE",`/v1/assistant/conversations/${id}`);if(conversationId===id)setConversationId(null);await loadConversations();}catch(e){setError(String(e));}};
 
+  const phase=runState.phase;
+  const activeWork=phase==="waiting"||phase==="running"||phase==="pausing"||phase==="paused"
+    ?{phase,processed:runState.processed,total:runState.total}:undefined;
   return <div className="shell">
     <aside className="sidebar">
       <div className="brand"><Logo size={30}/><b>Маления</b></div>
@@ -182,11 +185,11 @@ export default function App(){
         <Nav icon={<BrainCircuit/>} label="Память" active={memoryPages.includes(page)} onClick={()=>setPage("memory")}/>
         <Nav icon={<Settings2/>} label="Настройки" active={settingsPages.includes(page)} count={pendingPermissions} onClick={()=>setPage(pendingPermissions?"permissions":"models")}/>
       </nav>
-      {["waiting","running","pausing","paused"].includes(runState.phase)?<button className="run-shortcut" onClick={()=>setPage("sources")}><Activity size={17}/><span><b>{runState.phase==="paused"?"Проверка на паузе":"Проверка инвентаризации"}</b><small>{runState.processed} из {runState.total||"…"} обработано</small></span></button>:null}
+      {activeWork&&page!=="ai"?<button className="run-shortcut" onClick={()=>setPage("sources")}><Activity size={17}/><span><b>{runState.phase==="paused"?"Проверка на паузе":"Проверка инвентаризации"}</b><small>{runState.processed} из {runState.total||"…"} обработано</small></span></button>:null}
       <History conversations={conversations} projects={projects} activeProject={activeProject} onProject={id=>{setActiveProject(id);setConversationId(null);setPage("ai");}}
         onEditProject={p=>setEditingProject(p)} current={page==="ai"?conversationId:null} onOpen={openChat} onRemove={id=>void removeConversation(id)} onChanged={()=>{void loadConversations();void loadProjects();}}/>
       <div className="side-foot">
-        <span className={"dot"+(connected?" on":"")}/>{connected?"Маления работает":"Запуск…"}
+        <span className={"dot"+(connected?" on":"")}/>{connected?"Агент подключён":"Агент не подключён"}
         <button className="icon-btn tiny" title="С чего начать?" aria-label="Открыть справку" onClick={()=>setShowHelp(true)}><CircleHelp size={15}/></button>
         <span className="side-version">0.16.2</span>
       </div>
@@ -230,7 +233,7 @@ export default function App(){
         {page==="server"&&<ServerSettings connected={connected} onOpenModels={()=>setPage("models")}/>}
         {page==="knowledge"&&<KnowledgePage connected={connected}/>}
         {page==="skills"&&<SkillsPage connected={connected} onApply={item=>{setInstruction(item);setPage("ai");}}/>}
-        <div hidden={page!=="ai"} className="chat-host"><Chat visible={page==="ai"} autoPrompt={autoPrompt} project={projects.find(p=>p.id===activeProject)??null} connected={connected} conversationId={conversationId} onConversation={setConversationId} onChanged={()=>void loadConversations()} instruction={instruction} onClearInstruction={()=>setInstruction(null)} onOpenSettings={()=>setPage("models")} onOpenTools={()=>setPage("tools")} onUiAction={action=>{if(action.result?.ui==="open_inventory"){setPage("sources");if(action.result.start)setAutoStart(Date.now());}}}/></div>
+        <div hidden={page!=="ai"} className="chat-host"><Chat visible={page==="ai"} work={activeWork} onOpenInventory={()=>setPage("sources")} autoPrompt={autoPrompt} project={projects.find(p=>p.id===activeProject)??null} connected={connected} conversationId={conversationId} onConversation={setConversationId} onChanged={()=>void loadConversations()} instruction={instruction} onClearInstruction={()=>setInstruction(null)} onOpenSettings={()=>setPage("models")} onOpenTools={()=>setPage("tools")} onUiAction={action=>{if(action.result?.ui==="open_inventory"){setPage("sources");if(action.result.start)setAutoStart(Date.now());}}}/></div>
         {page==="settings"&&<section className="page"><Comfort onUpdate={setUpdate}/><div className="settings-links"><button className="secondary" onClick={()=>setPage("browser")}><Globe2 size={16}/>Диагностика расширения</button><button className="secondary" onClick={()=>setPage("tasks")}>Сохранённые планы</button><button className="secondary" onClick={()=>setPage("overview")}>Состояние системы</button></div><details className="advanced-tools"><summary>Дополнительные инструменты</summary><p>Сохранённые планы и сведения о работе приложения. Рабочие действия собраны в разделе «Инструменты».</p></details><div className="settings-grid"><Setting icon={<Database/>} title="Локальный агент" text="Ядро Малении на этом компьютере: хранит диалоги, память и подключения. Модели настраиваются во вкладке «Модели ИИ»." value={connected?"Запущен":"Остановлен"} action={connected?<button className="secondary" onClick={()=>{if(window.confirm("Перезапустить Малению? Это займёт несколько секунд."))void (async()=>{await stopAgent();await runAgent();})();}} disabled={busy}><RefreshCw size={14}/> Перезапустить</button>:<button className="primary" onClick={runAgent} disabled={busy}><Play size={14}/> Запустить</button>}/><Setting icon={<ShieldCheck/>} title="Приватность" text="Диалоги, память и ключи хранятся на этом компьютере. В режиме «Приватно» запросы не уходят в облако. Важные изменения в рабочих системах требуют подтверждения." value="Локально"/><Setting icon={<Globe2/>} title="Рабочая среда" text="Подключите Google и передайте рабочие страницы через расширение во вкладке «Подключения»." value="Browser Bridge"/></div></section>}
       </div>
     </main>
