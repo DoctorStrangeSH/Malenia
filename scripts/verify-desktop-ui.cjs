@@ -22,7 +22,9 @@ fs.mkdirSync(output,{recursive:true});
    window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
     state.calls.push({command,args});
     if(command==="start_agent"){state.running=true;return "Маления запущена";}
+    if(command==="get_browser_audit_job")return state.job;
     if(command==="get_dashboard"){
+     if(state.deferDashboard)await new Promise(resolve=>{state.releaseDashboard=resolve;});
      if(!state.running)throw "Агент не запущен";
      return {running:true,resources:{used_memory_percent:25,available_memory_bytes:8000000000,total_memory_bytes:16000000000,cpu_usage_percent:1,logical_processors:8,mode:"normal",recommended_parallel_jobs:1},tasks:[],events:[],permissions:[],browser_audit:null,browser_audit_job:state.job,browser_tabs:[
       {id:"sheet",url:base+"?gid=1",title:"ИНВента",shared_at:"2026-11-16"},
@@ -229,8 +231,36 @@ fs.mkdirSync(output,{recursive:true});
   page.once("dialog",dialog=>dialog.accept());
   await page.getByRole("button",{name:"Начать заново",exact:true}).click();
   await page.getByRole("button",{name:"Приостановить",exact:true}).waitFor();
-  await page.evaluate(()=>{window.__uiMock.job.status="completed";});
+  const dashboardCount=()=>page.evaluate(()=>window.__uiMock.calls.filter(c=>c.command==="get_dashboard").length);
+  const hiddenBaseline=await page.evaluate(()=>{
+   Object.defineProperty(document,"hidden",{configurable:true,value:true});
+   document.dispatchEvent(new Event("visibilitychange"));
+   const count=command=>window.__uiMock.calls.filter(c=>c.command===command).length;
+   window.__uiMock.job.status="completed";
+   return {dashboard:count("get_dashboard"),job:count("get_browser_audit_job")};
+  });
+  const hiddenDashboardCount=hiddenBaseline.dashboard;
   await page.getByText("Проверка завершена",{exact:true}).waitFor();
+  await page.waitForFunction(()=>window.__uiMock.calls.some(c=>c.command==="notify"&&c.args?.title==="Инвентаризация завершена"));
+  // Keep the window hidden through two former dashboard intervals.
+  await page.waitForTimeout(6200);
+  assert.equal(await dashboardCount(),hiddenDashboardCount,"hidden window still loads the full dashboard");
+  const jobPolls=await page.evaluate(()=>window.__uiMock.calls.filter(c=>c.command==="get_browser_audit_job").length);
+  assert.equal(jobPolls,hiddenBaseline.job+1,"finished job is no longer polled");
+  await page.evaluate(()=>{
+   window.__uiMock.deferDashboard=true;
+   delete document.hidden;
+   document.dispatchEvent(new Event("visibilitychange"));
+  });
+  assert.equal(await dashboardCount(),hiddenDashboardCount+1,"dashboard refreshes immediately on return");
+  await page.waitForTimeout(3200);
+  assert.equal(await dashboardCount(),hiddenDashboardCount+1,"slow dashboard read does not overlap");
+  await page.evaluate(()=>{
+   window.__uiMock.deferDashboard=false;
+   window.__uiMock.releaseDashboard();
+  });
+  await page.waitForFunction(count=>window.__uiMock.calls.filter(c=>c.command==="get_dashboard").length>count,hiddenDashboardCount+1);
+
   await page.getByRole("button",{name:"Разобрать спорные строки в чате"}).waitFor();
   assert.equal(await select.isVisible(),true);
   const queued=await page.evaluate(()=>window.__uiMock.calls.filter(x=>x.command==="check_inventa_order_batch"));

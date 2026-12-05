@@ -297,9 +297,21 @@ fn get_dashboard(state: State<'_, AgentState>) -> Result<Dashboard, String> {
     let browser_audit = api_get(&token, "/v1/browser/audit-summary")?
         .get("audit").cloned().unwrap_or(Value::Null);
 
-    let browser_audit_job = api_get(&token, "/v1/browser/audit-job")?
-        .get("job").cloned().unwrap_or(Value::Null);
+    let browser_audit_job = current_browser_audit_job(&token)?;
     Ok(Dashboard { running: true, resources, tasks, events, browser_tabs, browser_audit, browser_audit_job, permissions })
+}
+
+fn current_browser_audit_job(token: &str) -> Result<Value, String> {
+    Ok(api_get(token, "/v1/browser/audit-job")?.get("job").cloned().unwrap_or(Value::Null))
+}
+
+/// Poll only the current job without loading the rest of the dashboard.
+#[tauri::command]
+async fn get_browser_audit_job(state: State<'_, AgentState>) -> Result<Value, String> {
+    let token = state.token.lock().map_err(|_| "Ошибка состояния токена".to_string())?
+        .clone().ok_or_else(|| "Агент не запущен".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || current_browser_audit_job(&token))
+        .await.map_err(|_| "Не удалось получить состояние задачи".to_string())?
 }
 
 #[tauri::command]
@@ -902,7 +914,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_browser_bridge_setup, open_browser_extension_folder, register_browser_bridge, agent_api, start_agent, stop_agent, get_dashboard,
+        .invoke_handler(tauri::generate_handler![get_browser_bridge_setup, open_browser_extension_folder, register_browser_bridge, agent_api, start_agent, stop_agent, get_dashboard, get_browser_audit_job,
             request_browser_audit, cancel_browser_audit, remove_shared_browser_tab, create_task, cancel_task, decide_permission, get_ai_status, chat_ai, start_local_ai, get_setup_status, local_ai_engine, open_search_source, get_knowledge, knowledge_action, get_skills, skill_action, suggest_skill, install_sherlock, get_google_sheets_status, connect_google_sheets, read_google_sheet, analyze_active_inventa, preview_inventory_lookup, check_first_inventa_order, check_inventa_order_batch, reset_inventa_order_batch, disconnect_google_sheets, preview_order, preview_order_batch,
             extras::comfort_status, extras::set_autostart, extras::notify, extras::show_main_window, extras::hide_quick_window, extras::check_update, extras::install_update, extras::ui_alive])
         .build(tauri::generate_context!())

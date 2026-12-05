@@ -129,9 +129,8 @@ export class InventaRun {
     if(!this.job)return;
     const epoch=this.epoch;
     try{
-      const data=await this.invoke<{browser_audit_job:Job|null}>("get_dashboard");
+      const current=await this.invoke<Job|null>("get_browser_audit_job");
       if(epoch!==this.epoch)return;
-      const current=data.browser_audit_job;
       if(!current||current.job_id!==this.job?.id){this.fail("Очередь изменилась. Нажми «Продолжить», чтобы сверить сохранённую позицию.");return;}
       if(current.status==="completed"){
         const completed=this.job!;this.job=null;

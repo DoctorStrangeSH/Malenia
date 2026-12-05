@@ -16,7 +16,7 @@ function harness(){
     calls.push({command,args});
     if(command==='cancel_browser_audit'){status='failed';return {cancelled:true};}
     if(command==='reset_inventa_order_batch'){offset=0;latest=null;return {reset:true};}
-    if(command==='get_dashboard')return {browser_audit_job:latest?{...latest,status}:null};
+    if(command==='get_browser_audit_job')return latest?{...latest,status}:null;
     requests++;const start=offset;latest={job_id:'job-'+requests,status:'pending'};status='pending';
     return {job:latest,batch_start:start,queued_orders:Math.min(20,45-start),eligible_orders:45,remaining_orders:Math.max(0,45-start-20)};
   };
@@ -121,9 +121,9 @@ test('restart waits for stale preparation to be cancelled before queueing a new 
 });
 test('a late completed poll cannot overwrite pause or start another batch',async()=>{
  let release;
- const r=controlledRunner(async command=>command==='check_inventa_order_batch'?batch():command==='get_dashboard'?new Promise(resolve=>release=resolve):{});
+ const r=controlledRunner(async command=>command==='check_inventa_order_batch'?batch():command==='get_browser_audit_job'?new Promise(resolve=>release=resolve):{});
  await r.start('SHEET');const poll=r.poll();await flush();await r.pause();
- release({browser_audit_job:{job_id:'old',status:'completed'}});await poll;
+ release({job_id:'old',status:'completed'});await poll;
  assert.equal(r.state.phase,'paused');assert.equal(r.state.processed,0);
 });
 test('pause while restart is resetting prevents its new search from starting',async()=>{
@@ -133,7 +133,7 @@ test('pause while restart is resetting prevents its new search from starting',as
  assert.equal(requests,1);assert.equal(r.state.phase,'paused');
 });
 test('sparse source positions count already-found gaps without dropping pending orders',async()=>{
- const r=controlledRunner(async command=>command==='check_inventa_order_batch'?batch():{browser_audit_job:{job_id:'old',status:'completed'}});
+ const r=controlledRunner(async command=>command==='check_inventa_order_batch'?batch():{job_id:'old',status:'completed'});
  await r.start('SHEET');await r.poll();assert.equal(r.state.processed,5);assert.equal(r.state.phase,'completed');
 });
 test('a synchronous queue connection failure becomes a recoverable error state',async()=>{
