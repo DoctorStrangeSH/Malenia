@@ -858,3 +858,11 @@ details.card[open]>summary{margin-bottom:14px}
 .inventory-result{display:grid;gap:8px}
 .inventory-run-note progress{width:3.5rem;vertical-align:middle}
 @media(max-width:850px){.inventory-details,.inventory-result{padding:10px}.inventory-source-fields select{min-width:0}}
+
+
+.inventory-evidence{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(128px,100%),1fr));gap:6px;margin:0}
+.inventory-evidence>div{min-width:0;padding:7px 9px;border:1px solid #45544f;border-radius:8px;color:#bac8c3}
+.inventory-evidence>div[data-tone=ok]{color:#bce3cf;border-color:#476b5b}
+.inventory-evidence>div[data-tone=warn]{color:#ebcc91;border-color:#786343}
+.inventory-evidence dt{font-size:11px;font-weight:700;letter-spacing:.02em}
+.inventory-evidence dd{margin:3px 0 0;font-size:12px;overflow-wrap:anywhere}
