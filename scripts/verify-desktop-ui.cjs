@@ -32,7 +32,7 @@ fs.mkdirSync(output,{recursive:true});
     if(command==="get_google_sheets_status")return {connected:state.authorized,status:state.authorized?"authorized":"not_connected",error:null};
     if(command==="connect_google_sheets"){state.authorized=true;return "Google подключён";}
     if(command==="analyze_active_inventa")return {source:{spreadsheet_title:"ИНВента",sheet_title:args.spreadsheetUrl.endsWith("2")?"16.11.2026":"15.11.2026",available_sheets:[{id:1,title:"15.11.2026"},{id:2,title:"16.11.2026"}]},analysis:{identification:{inventory_date:args.spreadsheetUrl.endsWith("2")?"2026-11-16":"2026-11-15",ready:38,review:2,blocker:null,routes:{direct:37}},sheet_inventory_date:args.spreadsheetUrl.endsWith("2")?"2026-11-16":"2026-11-15",rows_analyzed:40,status_counts:{"Найден":20},duplicate_order_ids:[],invalid_date_rows:[],invalid_cost_rows:[],missing_ticket_rows:[],missing_required:{}}};
-    if(command==="preview_inventory_lookup")return {preview:{outcome:args.afterRow===0?"exact_match":"no_more_direct_orders",source_row:args.afterRow===0?2:null,tracker_checked:args.afterRow===0,candidates_checked:1,products:args.afterRow===0?[{title:"Тестовый товар (Вариант А)",ssku:"70001"}]:[],ticket_url:args.afterRow===0?"https://st.yandex-team.ru/ANOMALIISC-901":null}};
+    if(command==="preview_inventory_lookup")return {preview:{outcome:args.afterRow===0?"exact_match":"no_more_direct_orders",source_row:args.afterRow===0?2:null,tracker_checked:args.afterRow===0,candidates_checked:1,sheet_write:args.writeProduct&&args.afterRow===0?"name_saved":undefined,products:args.afterRow===0?[{title:"Тестовый товар (Вариант А)",ssku:"70001"}]:[],ticket_url:args.afterRow===0?"https://st.yandex-team.ru/ANOMALIISC-901":null}};
     if(command==="check_inventa_order_batch"){state.job={job_id:"ui-job",status:"pending"};return {job:state.job,queued_orders:20,eligible_orders:20,batch_start:0,batch_end:20,remaining_orders:0};}
     if(command==="cancel_browser_audit"){state.job=null;return {};}
     if(command==="reset_inventa_order_batch")return {};
@@ -162,8 +162,11 @@ fs.mkdirSync(output,{recursive:true});
   await lookup.getByRole("link",{name:"Открыть найденный тикет"}).waitFor();
   await lookup.getByRole("button",{name:"Проверить следующий заказ"}).click();
   await lookup.getByText("Дальше нет готовых строк с прямыми номерами заказов.").waitFor();
+  await lookup.getByRole("checkbox",{name:"Записывать результат в выбранный лист"}).check();
+  await lookup.getByRole("button",{name:"Проверить и заполнить строку"}).click();
+  await lookup.getByText("Полное название записано в «Наименование».").waitFor();
   const lookupCalls=await page.evaluate(()=>window.__uiMock.calls.filter(x=>x.command==="preview_inventory_lookup").map(x=>x.args));
-  assert.deepEqual(lookupCalls.map(x=>x.afterRow),[0,2]);
+  assert.deepEqual(lookupCalls.map(x=>[x.afterRow,x.writeProduct]),[[0,false],[2,false],[0,true]]);
   assert.ok(lookupCalls.every(x=>x.spreadsheetUrl.endsWith("gid=2")&&x.inventoryYear===2026&&
      x.searchUrl.endsWith("/orders")&&x.trackerUrl.endsWith("/search")));
   await select.selectOption({label:"15.11.2026"});

@@ -339,8 +339,9 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                 payload = self._read_json(4096)
                 if payload is None:
                     return
-                if (set(payload) - {"spreadsheet_url", "search_url", "tracker_url", "after_row", "inventory_year"}
-                        or not isinstance(payload.get("spreadsheet_url"), str)):
+                if (set(payload) - {"spreadsheet_url", "search_url", "tracker_url", "after_row", "inventory_year", "write_product"}
+                        or not isinstance(payload.get("spreadsheet_url"), str)
+                        or type(payload.get("write_product", False)) is not bool):
                     self._send(422, {"error": "invalid_inventory_lookup"})
                     return
                 tabs = {item["url"] for item in store.list_browser_tabs(20)}
@@ -353,6 +354,11 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                     from .inventory_lookup import inventory_lookup
                     preview = inventory_lookup(source, payload["search_url"], payload["tracker_url"],
                         payload.get("after_row", 0), services.browser, confirmed_year=payload.get("inventory_year"))
+                    if payload.get("write_product") is True:
+                        from .inventory_name_writeback import save_inventory_product
+                        outcome = save_inventory_product(sheets, source, preview, inventory_year=payload.get("inventory_year"))
+                        preview["sheet_write"] = outcome
+                        preview["read_only"] = outcome not in {"name_saved", "review_note_saved", "naming_write_unconfirmed"}
                     self._send(200, {"preview": preview})
                 except (GoogleSheetsError, ValueError) as error:
                     code = error.code if isinstance(error, GoogleSheetsError) else str(error)

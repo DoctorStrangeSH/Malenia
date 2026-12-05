@@ -640,6 +640,11 @@ fetch("/", {method:"POST", headers:{"Content-Type":"application/x-www-form-urlen
 
     def mark_inventa_asgard(self, spreadsheet_id: str, sheet_id: int, sheet_title: str, updates: list[dict]) -> None:
         """Atomic literal status/comment writes, confirmed by returned grid data."""
+        self.write_verified_inventory_cells(spreadsheet_id, sheet_id, sheet_title, updates)
+
+    def write_verified_inventory_cells(self, spreadsheet_id: str, sheet_id: int, sheet_title: str,
+                                       updates: list[dict]) -> None:
+        """Write checked literal values by sheet ID, preserving formatting."""
         if (not _SPREADSHEET_ID_RE.fullmatch(spreadsheet_id) or type(sheet_id) is not int or sheet_id < 0
                 or not 1 <= len(updates) <= 40 or not sheet_title or len(sheet_title) > 200
                 or any(type(x.get("row")) is not int or not 2 <= x["row"] <= 5000

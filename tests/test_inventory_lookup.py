@@ -112,6 +112,83 @@ class LookupHttpTests(unittest.TestCase):
                         report = json.load(response)["preview"]
                     self.assertEqual(report["outcome"], "exact_match")
                     self.assertEqual(sheets.mock_calls, [call.read_active_sheet(spreadsheet)])
+
+                    source = {**SOURCE, "spreadsheet_id": "test-sheet-01", "sheet_id": 41,
+                              "values": [SOURCE["values"][0] + ["Наименование", "Комментарий"],
+                                         *[row + ["", ""] for row in SOURCE["values"][1:]]]}
+                    sheets.read_active_sheet.return_value = source
+                    sheets.read_values.return_value = {"values": []}
+                    services.browser.run.side_effect = [CARD, {
+                        "order": ORDER, "keys": ["ANOMALIISC-901"], "cards": [ticket("ANOMALIISC-901")]}]
+                    request = Request(url, data=json.dumps({**payload, "write_product": True}).encode(),
+                                      headers={"Authorization": "Bearer fixture", "Content-Type": "application/json"})
+                    with urlopen(request, timeout=5) as response:
+                        report = json.load(response)["preview"]
+                    self.assertEqual(report["sheet_write"], "name_saved")
+                    self.assertEqual(report["outcome"], "exact_match")
+                    self.assertFalse(report["read_only"])
+                    sheets.write_verified_inventory_cells.assert_called_once_with(
+                        "test-sheet-01", 41, "03.10", [{"row": 2, "column": 6, "value": "Тестовый товар"}])
+
                 finally:
                     server.shutdown()
                     thread.join(5)
+
+
+class NameWritebackTests(unittest.TestCase):
+    def setUp(self):
+        import copy
+        from malenia.inventory_name_writeback import save_inventory_product
+        self.save = save_inventory_product
+        self.source = copy.deepcopy({**SOURCE, "spreadsheet_id": "test-sheet-01", "sheet_id": 41,
+                                     "values": [line[:] for line in SOURCE["values"]]})
+        self.source["values"][0] += ["Наименование", "Комментарий"]
+        for row in self.source["values"][1:]:
+            row.extend(["", ""])
+        self.grid = copy.deepcopy(self.source)
+        self.sheets = Mock()
+        self.sheets.read_active_sheet.return_value = self.grid
+        self.sheets.read_values.return_value = {"values": []}
+        self.report = {"source_row": 2, "products": [{"ssku": "70001", "title": "Тестовый товар (Аромат А)"}]}
+
+    def test_exact_name_written_to_one_cell_after_formula_read(self):
+        self.assertEqual(self.save(self.sheets, self.source, self.report), "name_saved")
+        self.sheets.read_values.assert_called_once_with("test-sheet-01", "'03.10'!F2", value_render_option="FORMULA")
+        self.sheets.write_verified_inventory_cells.assert_called_once_with(
+            "test-sheet-01", 41, "03.10", [{"row": 2, "column": 6, "value": "Тестовый товар (Аромат А)"}])
+
+    def test_multiple_products_leave_name_untouched_and_write_only_review(self):
+        self.report["products"].append({"ssku": "70002", "title": "Тестовый товар (Аромат Б)"})
+        self.assertEqual(self.save(self.sheets, self.source, self.report), "review_note_saved")
+        args = self.sheets.write_verified_inventory_cells.call_args.args[-1]
+        self.assertEqual(len(args), 1)
+        self.assertEqual((args[0]["column"], args[0]["row"]), (7, 2))
+        self.assertIn("связь с грузоместом не подтверждена", args[0]["value"])
+
+    def test_existing_name_blocks_review_note_for_multiple_items(self):
+        self.report["products"].append({"ssku": "70002", "title": "Тестовый товар (Аромат Б)"})
+        self.sheets.read_values.side_effect = [{"values": []}, {"values": [["Заполнено вручную"]]}]
+        self.assertEqual(self.save(self.sheets, self.source, self.report), "naming_existing_value")
+        self.sheets.write_verified_inventory_cells.assert_not_called()
+
+    def test_formula_existing_and_replay_are_not_writes(self):
+        for cell, code in [('=""', "naming_formula_protected"),
+                           ("Другой товар", "naming_existing_value"),
+                           ("Тестовый товар (Аромат А)", "name_already_recorded")]:
+            self.sheets.read_values.return_value = {"values": [[cell]]}
+            self.assertEqual(self.save(self.sheets, self.source, self.report), code)
+        self.sheets.write_verified_inventory_cells.assert_not_called()
+
+    def test_moved_row_or_duplicate_column_and_source_failures_do_not_write(self):
+        self.grid["values"][1][1] = "00070000042"
+        self.assertEqual(self.save(self.sheets, self.source, self.report), "naming_source_changed")
+        self.source["values"][0].append("Наименование")
+        self.assertEqual(self.save(self.sheets, self.source, self.report), "naming_column_unconfirmed")
+        self.assertEqual(self.save(self.sheets, self.source, {"source_row": 2}), "name_not_confirmed")
+        self.sheets.write_verified_inventory_cells.assert_not_called()
+
+    def test_does_not_claim_success_on_unconfirmed_grid_update(self):
+        from malenia.google_sheets import GoogleSheetsError
+        self.sheets.write_verified_inventory_cells.side_effect = GoogleSheetsError("request_timeout")
+        self.assertEqual(self.save(self.sheets, self.source, self.report), "naming_write_unconfirmed")
+        self.assertEqual(self.sheets.write_verified_inventory_cells.call_count, 1)

@@ -3,10 +3,10 @@ import {invoke} from "@tauri-apps/api/core";
 
 type SharedTab={id:string;title:string;url:string};
 type Lookup={outcome:string;source_row?:number;tracker_checked:boolean;blocked_source?:string;
-  candidates_checked?:number;products?:{ssku:string;title:string}[];ticket_url?:string};
+  candidates_checked?:number;sheet_write?:string;products?:{ssku:string;title:string}[];ticket_url?:string};
 
 const labels:Record<string,string>={
-  exact_match:"Найден один тикет: совпали номер заказа, точное наименование и вариант товара, а также СЦ.",
+  exact_match:"Подтверждена аномалия в одном тикете: совпали номер заказа, точное наименование и вариант товара, а также СЦ.",
   already_routed:"Нашла точное совпадение, но тикет уже передан по маршруту.",
   no_exact_match:"В результатах Трекера нет точного совпадения заказа, товара и СЦ.",
   ambiguous_match:"Совпадение неоднозначно. Не выбираю тикет наугад.",
@@ -31,6 +31,19 @@ const labels:Record<string,string>={
   unverified_date:"Подтверди дату листа в разделе подготовки к опознанию.",
   inventory_year_conflict:"Дата в исходном листе изменилась. Уточни год заново.",
 };
+const sheetLabels:Record<string,string>={
+  name_saved:"Полное название записано в «Наименование».",
+  name_already_recorded:"Это название уже есть в «Наименовании». Повторно не записывала.",
+  review_note_saved:"В заказе несколько товаров. «Наименование» оставлено пустым, причина записана в «Комментарий».",
+  review_already_noted:"Причина уже есть в «Комментарий».",
+  name_not_confirmed:"В таблицу ничего не записано: товар не подтверждён.",
+  naming_source_changed:"Не удалось подтвердить, что строка и лист не изменились. Запись пропущена.",
+  naming_column_unconfirmed:"Не удалось подтвердить точный столбец. Запись пропущена.",
+  naming_existing_value:"«Наименование» уже заполнено. Существующее значение не изменено.",
+  naming_existing_comment:"«Комментарий» уже заполнен. Существующий текст не изменён.",
+  naming_formula_protected:"В целевой ячейке формула. Она не изменена.",
+  naming_write_unconfirmed:"Таблица не подтвердила запись. Проверь ячейку перед повтором.",
+};
 function urls(tabs:SharedTab[],tracker:boolean):SharedTab[]{
   return [...new Map(tabs.filter(tab=>{
     try{
@@ -46,7 +59,7 @@ export function InventoryLookup({tabs,spreadsheetUrl,inventoryYear,disabled,onBu
 }){
   const [asgard,setAsgard]=useState(""),[tracker,setTracker]=useState("");
   const [pending,setPending]=useState(false),[report,setReport]=useState<Lookup|null>(null);
-  const [afterRow,setAfterRow]=useState(0),[error,setError]=useState("");
+  const [afterRow,setAfterRow]=useState(0),[error,setError]=useState(""),[writeProduct,setWriteProduct]=useState(false);
   const locked=useRef(false);
   const aSites=urls(tabs,false),tSites=urls(tabs,true);
   const selectedA=asgard|| (aSites.length===1 ? aSites[0].url : "");
@@ -58,17 +71,17 @@ export function InventoryLookup({tabs,spreadsheetUrl,inventoryYear,disabled,onBu
     locked.current=true;setAfterRow(cursor);setReport(null);setError("");setPending(true);onBusy(true);
     try{
       const result=await invoke<{preview:Lookup}>("preview_inventory_lookup",{
-        spreadsheetUrl,searchUrl:selectedA,trackerUrl:selectedT,afterRow:cursor,inventoryYear
+        spreadsheetUrl,searchUrl:selectedA,trackerUrl:selectedT,afterRow:cursor,inventoryYear,writeProduct
       });
       setReport(result.preview);
     }catch(e){
       const key=Object.keys(labels).find(code=>String(e).includes(code));
-      setError(key?labels[key]:"Не удалось проверить заказ. Ничего не изменено.");
+      setError(key?labels[key]:writeProduct?"Не получила результат. Проверь ячейку перед повтором.":"Не удалось проверить заказ. Ничего не изменено.");
     }finally{locked.current=false;setPending(false);onBusy(false);}
   }
   return <section className="sources-notice" aria-label="Поиск и сверка товара">
     <strong>Поиск и сверка товара</strong>
-    <p>Маления сама берёт следующий прямой номер из листа, ищет состав в Asgard и сверяет товар с Трекером. Только чтение.</p>
+    <p>Маления сама берёт следующий прямой номер из листа, ищет состав в Asgard и сверяет товар с Трекером. Тикеты не меняет.</p>
     {!ready?<p>Открой пустые страницы поиска «Заказы» в Asgard и «Задачи» в Трекере. На каждой в Browser Bridge выбери «Поиск и сверка товара» и нажми «Использовать эту вкладку».</p>:null}
     <label>Страница поиска Asgard<select disabled={disabled||pending} value={aSites.some(t=>t.url===selectedA)?selectedA:""} onChange={e=>{setAsgard(e.target.value);reset();}}>
       <option value="">Выбери переданную вкладку</option>{aSites.map(tab=><option key={tab.id} value={tab.url}>{tab.title||"Asgard"} · {new URL(tab.url).pathname}</option>)}
@@ -76,9 +89,14 @@ export function InventoryLookup({tabs,spreadsheetUrl,inventoryYear,disabled,onBu
     <label>Страница поиска Трекера<select disabled={disabled||pending} value={tSites.some(t=>t.url===selectedT)?selectedT:""} onChange={e=>{setTracker(e.target.value);reset();}}>
       <option value="">Выбери переданную вкладку</option>{tSites.map(tab=><option key={tab.id} value={tab.url}>{tab.title||"Трекер"} · {new URL(tab.url).pathname}</option>)}
     </select></label>
+    <label className="decision-item" style={{display:"flex",alignItems:"center",gap:"0.5rem"}}>
+      <input type="checkbox" disabled={disabled||pending} checked={writeProduct} onChange={event=>{reset();setWriteProduct(event.target.checked);}}/>
+      Записывать результат в выбранный лист
+    </label>
+    {writeProduct?<p>Заполняю только пустое «Наименование» при подтверждённом товаре. Если товаров несколько и грузоместо не подтверждено, отмечаю причину в пустом «Комментарий».</p>:null}
     <div className="google-actions">
       <button className="secondary" disabled={!ready||disabled||pending} onClick={()=>void check(afterRow)}>
-        {pending?"Сверяю заказ…":report||error?"Повторить проверку":"Проверить один заказ"}
+        {pending?"Сверяю заказ…":report||error?"Повторить проверку":writeProduct?"Проверить и заполнить строку":"Проверить один заказ"}
       </button>
       {report?.source_row?<button className="secondary" disabled={disabled||pending} onClick={()=>void check(report.source_row!)}>Проверить следующий заказ</button>:null}
     </div>
@@ -86,7 +104,8 @@ export function InventoryLookup({tabs,spreadsheetUrl,inventoryYear,disabled,onBu
     {report?<div role="status" aria-live="polite">
       <p>{report.source_row?<b>Строка {report.source_row}. </b>:null}{labels[report.outcome]||"Не удалось подтвердить результат."}{report.blocked_source==="tracker"?" Источник: Трекер.":""}</p>
       {report.products?.length?<><b>Товары из Asgard</b><ul>{report.products.map(item=><li key={item.ssku}>{item.title} · SSKU {item.ssku}</li>)}</ul></>:null}
-      <p>{report.tracker_checked?`Проверено тикетов: ${report.candidates_checked}.`:"Сверка с Трекером не завершена."} Ничего не изменено.</p>
+      <p>{report.tracker_checked?`Проверено тикетов: ${report.candidates_checked}.`:"Сверка с Трекером не завершена."}{!report.sheet_write?" Ничего не изменено.":""}</p>
+      {report.sheet_write?<p>{sheetLabels[report.sheet_write]||"Статус записи не подтверждён."}</p>:null}
       {report.ticket_url?<a href={report.ticket_url} target="_blank" rel="noreferrer">Открыть найденный тикет</a>:null}
     </div>:null}
   </section>;

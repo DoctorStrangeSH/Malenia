@@ -675,7 +675,7 @@ async fn analyze_active_inventa(state: State<'_, AgentState>, spreadsheet_url: S
 
 #[tauri::command]
 async fn preview_inventory_lookup(state: State<'_, AgentState>, spreadsheet_url: String, search_url: String,
-    tracker_url: String, after_row: u32, inventory_year: Option<u16>) -> Result<Value, String> {
+    tracker_url: String, after_row: u32, inventory_year: Option<u16>, write_product: bool) -> Result<Value, String> {
     if spreadsheet_url.len() > 2048 || !spreadsheet_url.starts_with("https://docs.google.com/spreadsheets/d/")
         || search_url.len() > 500 || tracker_url.len() > 500 || after_row > 10_001 {
         return Err("invalid_inventory_lookup".to_string());
@@ -685,8 +685,8 @@ async fn preview_inventory_lookup(state: State<'_, AgentState>, spreadsheet_url:
     tauri::async_runtime::spawn_blocking(move || {
         api_post_json(&token, "/v1/integrations/google-sheets/preview-inventory-lookup",
             serde_json::json!({"spreadsheet_url": spreadsheet_url, "search_url": search_url,
-                "tracker_url": tracker_url, "after_row": after_row, "inventory_year": inventory_year}),
-            Duration::from_secs(155))
+                "tracker_url": tracker_url, "after_row": after_row, "inventory_year": inventory_year, "write_product": write_product}),
+            Duration::from_secs(215))
     }).await.map_err(|_| "Не удалось выполнить проверку заказа".to_string())?
 }
 

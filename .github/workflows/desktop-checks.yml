@@ -2,7 +2,7 @@ name: Desktop checks
 
 on:
   push:
-    branches: ["main", "feat/**", "codex/malenia-inventory-product-lookup"]
+    branches: ["main", "feat/**", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write"]
   pull_request:
     branches: ["main"]
 
