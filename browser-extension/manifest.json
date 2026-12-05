@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Маления",
-  "version": "1.9.5",
+  "version": "1.9.6",
   "description": "Глаза и руки Малении в браузере: инвентаризация, DataLens, Asgard и другие сайты, которые вы разрешили.",
   "icons": {
     "16": "icons/icon-16.png",

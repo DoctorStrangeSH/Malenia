@@ -330,8 +330,20 @@ const MaleniaBrowser = (() => {
       ...(el.getAttribute("aria-labelledby") || "").split(/\s+/)
          .filter(Boolean).map(id=>document.getElementById(id)?.textContent)].map(clean).filter(Boolean);
     const exact = () => inputs().filter(el => fieldLabels(el).some(name=>/^(Заказ|Номер заказа|ID заказа)$/i.test(name)));
+    const expected=["Возврат","Телефон","Email","UID"];
+    const findOrders = () => exact().flatMap(field=>{
+      for(let region=field.parentElement;region && region!==document.body;region=region.parentElement){
+        const members=inputs().filter(x=>region.contains(x));
+        if(expected.every(name=>members.filter(el=>fieldLabels(el).some(x=>x.toLowerCase()===name.toLowerCase())).length===1)){
+          return [{field,region}];
+        }
+        // Never combine filters across independently rendered search panels.
+        if(region.matches('form,section,fieldset,[role="tabpanel"],[role="main"],main'))break;
+      }
+      return [];
+    });
     if (stage === "select_orders") {
-      if (exact().length) return {error:"asgard_search_form_unconfirmed"};
+      if (findOrders().length) return {error:"asgard_search_form_unconfirmed"};
       const tabs = [...document.querySelectorAll('[role=tab],a[href],button,[role=button]')].filter(el=>{
         if (!caption(el)) return false;
         for (let parent=el.parentElement,i=0;parent && i<5;parent=parent.parentElement,i++){
@@ -354,23 +366,13 @@ const MaleniaBrowser = (() => {
       tab.click();
       return {switched:true};
     }
-    const shared=stage==="submit_shared";
-    const fields=exact();
-    if(fields.length!==1)return {error:shared?"asgard_order_field_unconfirmed":"asgard_search_form_unconfirmed"};
-    const field=fields[0];
-    // Distinguish Orders from Return Flow/other search types by the neighboring fields.
-    const expected=["Возврат","Телефон","Email","UID"];
-    let region=null;
-    for(let parent=field.parentElement,i=0;parent&&parent!==document.body&&i<7;parent=parent.parentElement,i++){
-      const siblings=inputs().filter(x=>parent.contains(x));
-      if(expected.every(name=>siblings.filter(el=>fieldLabels(el).some(x=>x.toLowerCase()===name.toLowerCase())).length===1)){
-        region=parent;break;
-      }
-    }
-    if(!region||field.type==="number"&&order.startsWith("0"))
-      return {error:shared?"asgard_search_section_unconfirmed":"asgard_search_form_unconfirmed"};
-    if(field.value||inputs().some(el=>el!==field&&region.contains(el)&&el.value))
-      return {error:shared?"asgard_search_filters_present":"asgard_search_form_unconfirmed"};
+    const scoped=findOrders();
+    if(scoped.length!==1)return {error:scoped.length || !exact().length ?
+      "asgard_order_field_unconfirmed":"asgard_search_section_unconfirmed"};
+    const {field,region}=scoped[0];
+    if(field.type==="number"&&order.startsWith("0"))return {error:"asgard_search_section_unconfirmed"};
+    if(inputs().some(el=>region.contains(el)&&el.value))
+      return {error:"asgard_search_filters_present"};
     const findButtons = () => [...region.querySelectorAll('button,[role=button]')].filter(el=>{
       if(!visible(el)||el.closest('dialog,[role=dialog]')||el.getAttribute("aria-haspopup"))return false;
       const name=label(el);
@@ -379,7 +381,7 @@ const MaleniaBrowser = (() => {
       return !!el.querySelector('svg[aria-label="Поиск"],svg[data-icon="search"],svg use[href$="#search"]');
     });
     let candidates=findButtons();
-    if(candidates.length>1)return {error:shared?"asgard_search_control_ambiguous":"asgard_search_form_unconfirmed"};
+    if(candidates.length>1)return {error:"asgard_search_control_ambiguous"};
     // The verified Orders field also has a documented Enter action. Never
     // invoke a generic form submission as a fallback or click an unlabeled control.
     const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")?.set;
@@ -390,7 +392,7 @@ const MaleniaBrowser = (() => {
     field.dispatchEvent(new Event("change",{bubbles:true}));
     await new Promise(resolve=>setTimeout(resolve,80));
     const after=blocked();if(after)return after;
-    if(location.href!==expectedUrl||exact().length!==1||exact()[0]!==field||field.value!==order||
+    if(location.href!==expectedUrl||findOrders().length!==1||findOrders()[0].field!==field||field.value!==order||
        inputs().some(el=>el!==field&&region.contains(el)&&el.value))
       return {error:"asgard_search_form_unconfirmed"};
     candidates=findButtons();
@@ -404,48 +406,6 @@ const MaleniaBrowser = (() => {
     return {submitted:true};
   }
 
-  async function lookupAsgardShared(order, url) {
-    const key="maleniaInventoryAsgardTab";
-    const selection=(await chrome.storage.session.get(key))?.[key];
-    if(!selection||selection.expires<=Date.now()||selection.url!==url.href)
-      return {error:"asgard_shared_tab_required"};
-    let tab;
-    try{tab=await chrome.tabs.get(selection.id);}catch{return {error:"asgard_shared_tab_changed"};}
-    if(tab.incognito||tab.url!==selection.url)return {error:"asgard_shared_tab_changed"};
-    let acted;
-    try{
-      // Pin the action to the exact document explicitly connected in the popup.
-      // No new tab, no switching to any other open tab.
-      const [frame]=await chrome.scripting.executeScript({
-        target:{tabId:tab.id,documentIds:[selection.documentId]},
-        func:asgardSearchControls,args:["submit_shared",tab.url,order]});
-      if(frame?.documentId!==selection.documentId||!frame.result)return {error:"asgard_shared_tab_changed"};
-      acted=frame.result;
-    }catch{return {error:"asgard_shared_tab_changed"};}
-    if(!acted.submitted)return acted;
-    const until=Date.now()+10000;
-    do{
-      await sleep(350);
-      const current=(await chrome.storage.session.get(key))?.[key];
-      if(current?.documentId!==selection.documentId||current?.id!==selection.id||
-         current?.expires!==selection.expires||current.expires<=Date.now())
-        return {error:"asgard_shared_tab_changed"};
-      let loaded;
-      try{loaded=await chrome.tabs.get(tab.id);}catch{return {error:"asgard_shared_tab_changed"};}
-      const page=new URL(loaded.url);
-      if(loaded.incognito||page.origin!==url.origin||!await allowed(page.href))
-        return {error:"asgard_navigation_unconfirmed"};
-      if(loaded.status!=="complete")continue;
-      try{
-        const [frame]=await chrome.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},
-          func:directAsgardInPage,args:["card",order,page.href]});
-        const found=frame?.result;
-        if(found?.text||["access_required","login_required"].includes(found?.error))return found;
-      }catch{ /* browser may still be opening the order card */ }
-    }while(Date.now()<until);
-    return {error:"asgard_results_unconfirmed"};
-  }
-
   async function lookupDirectAsgard(args) {
     const order = args.order;
     let url;
@@ -454,8 +414,6 @@ const MaleniaBrowser = (() => {
         url.origin !== "https://asgard.market.yandex-team.ru" || url.username || url.password || url.search || url.hash)
       return {error:"invalid_asgard_search_url"};
     if (!await allowed(url.href)) return {error:"site_not_allowed"};
-    // The root URL doesn't identify the currently selected search section.
-    if (url.pathname === "/") return await lookupAsgardShared(order,url);
     const tab = await chrome.tabs.create({url:url.href,active:false});
     try {
       const stage = async (label, href) => {
@@ -470,18 +428,23 @@ const MaleniaBrowser = (() => {
           func:directAsgardInPage,args:[cardRedirect?"card":label,order,loaded.url]});
         return frame?.result || {error:"page_unreadable"};
       };
-      let search = await stage("search",url.href);
+      const root = url.pathname === "/";
+      let search = root ? {error:"asgard_search_form_unconfirmed"} : await stage("search",url.href);
       if (search.error === "asgard_search_form_unconfirmed") {
         const asgardOrigin = live => live.origin===url.origin && !live.username && !live.password;
         const controls = async (label, href) => {
-          const [frame] = await chrome.scripting.executeScript({target:{tabId:tab.id},
+          const current=await chrome.tabs.get(tab.id);
+          if(current.url!==href||current.incognito||!await allowed(href))
+            return {error:"asgard_navigation_unconfirmed"};
+          const [frame] = await chrome.scripting.executeScript({target:{tabId:tab.id,frameIds:[0]},
             func:asgardSearchControls,args:[label,href,order]});
           return frame?.result || {error:"page_unreadable"};
         };
+        await waitLoad(tab.id,8000);
         let acted = await controls("submit",url.href);
-        if (acted.error === "asgard_search_form_unconfirmed") {
+        if (["asgard_order_field_unconfirmed","asgard_search_section_unconfirmed"].includes(acted.error)) {
           const switched=await controls("select_orders",url.href);
-          if(switched.error)return switched;
+          if(switched.error)return switched.error==="asgard_search_form_unconfirmed"?acted:switched;
           if(switched.navigate){
             const destination=new URL(switched.navigate);
             if(!asgardOrigin(destination)||destination.search||destination.hash)
@@ -492,7 +455,7 @@ const MaleniaBrowser = (() => {
           const live=new URL(loaded.url);
           if(!asgardOrigin(live)||live.search||live.hash||!await allowed(live.href))
             return {error:"asgard_navigation_unconfirmed"};
-          search=await stage("search",live.href);
+          search=root?{error:"asgard_search_form_unconfirmed"}:await stage("search",live.href);
           if(!search.error){
             await chrome.tabs.update(tab.id,{url:search.url});
             const result=await stage("result",search.url);
@@ -512,8 +475,16 @@ const MaleniaBrowser = (() => {
           if(!asgardOrigin(live)||!await allowed(live.href))return {error:"asgard_navigation_unconfirmed"};
           if(loaded.status!=="complete")continue;
           const [frame]=await chrome.scripting.executeScript({target:{tabId:tab.id},
-            func:directAsgardInPage,args:["card",order,live.href]});
+            func:directAsgardInPage,args:["result",order,live.href]});
           const result=frame?.result;
+          if(result?.url && !result.text){
+            const destination=new URL(result.url);
+            if(!asgardOrigin(destination)||!await allowed(destination.href)||
+               !/^\/(?:order|orders)\/[0-9]+\/?$/.test(destination.pathname)||destination.search||destination.hash)
+              return {error:"asgard_navigation_unconfirmed"};
+            await chrome.tabs.update(tab.id,{url:destination.href});
+            return await stage("card",destination.href);
+          }
           if(result?.text||["access_required","login_required"].includes(result?.error))return result;
         }while(Date.now()<until);
         return {error:"asgard_results_unconfirmed"};

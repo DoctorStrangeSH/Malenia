@@ -32,7 +32,7 @@ const labels:Record<string,string>={
   extension_not_connected:"Не вижу Browser Bridge. Проверь, что расширение запущено.",
   unknown_action:"Нужно обновить Browser Bridge до 1.9.5 или новее.",
   browser_timeout:"Не дождалась ответа браузера. Результат не подтверждён.",
-  share_search_tabs_first:"Заново передай обе вкладки поиска через Browser Bridge.",
+  share_search_tabs_first:"Сохрани адреса Asgard и Трекера в Browser Bridge.",
   select_tab:"Выбери точный лист инвентаризации.",
   unverified_date:"Подтверди дату листа в разделе подготовки к опознанию.",
   inventory_year_conflict:"Дата в исходном листе изменилась. Уточни год заново.",
@@ -87,13 +87,13 @@ export function InventoryLookup({tabs,spreadsheetUrl,inventoryYear,disabled,onBu
   }
   return <section className="sources-notice inventory-lookup" aria-label="Поиск и сверка товара">
     <strong>Поиск и сверка товара</strong>
-    <p>Маления сама берёт следующий прямой номер из листа, ищет состав в Asgard и сверяет товар с Трекером. Тикеты не меняет.</p>
-    {!ready?<p>Открой пустые страницы поиска «Заказы» в Asgard и «Задачи» в Трекере. На каждой в Browser Bridge выбери «Поиск и сверка товара» и нажми «Использовать эту вкладку».</p>:null}
+    <p>Маления сама берёт следующий прямой номер из листа, ищет состав в Asgard и сверяет товар с Трекером. Сама открывает вкладки при проверке. Тикеты не меняет.</p>
+    {!ready?<p>Один раз сохрани адреса поиска Asgard и Трекера через Browser Bridge: «Поиск и сверка товара» → «Использовать эту вкладку». После этого вкладки можно закрывать.</p>:null}
     <label>Страница поиска Asgard<select disabled={disabled||pending} value={aSites.some(t=>t.url===selectedA)?selectedA:""} onChange={e=>{setAsgard(e.target.value);reset();}}>
-      <option value="">Выбери переданную вкладку</option>{aSites.map(tab=><option key={tab.id} value={tab.url}>{tab.title||"Asgard"} · {new URL(tab.url).pathname}</option>)}
+      <option value="">Выбери сохранённый адрес</option>{aSites.map(tab=><option key={tab.id} value={tab.url}>{tab.title||"Asgard"} · {new URL(tab.url).pathname}</option>)}
     </select></label>
     <label>Страница поиска Трекера<select disabled={disabled||pending} value={tSites.some(t=>t.url===selectedT)?selectedT:""} onChange={e=>{setTracker(e.target.value);reset();}}>
-      <option value="">Выбери переданную вкладку</option>{tSites.map(tab=><option key={tab.id} value={tab.url}>{tab.title||"Трекер"} · {new URL(tab.url).pathname}</option>)}
+      <option value="">Выбери сохранённый адрес</option>{tSites.map(tab=><option key={tab.id} value={tab.url}>{tab.title||"Трекер"} · {new URL(tab.url).pathname}</option>)}
     </select></label>
     <label className="decision-item" style={{display:"flex",alignItems:"center",gap:"0.5rem"}}>
       <input type="checkbox" disabled={disabled||pending} checked={writeProduct} onChange={event=>{reset();setWriteProduct(event.target.checked);}}/>

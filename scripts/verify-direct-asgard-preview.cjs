@@ -65,7 +65,7 @@ async function fixture(kind){
   assert.match(got.result.text,/Тестовый товар/,kind);
   assert.equal(got.opens.length,2,kind);
  }
- for(const [kind,error,nav] of [["blocked","access_required",1],["post","asgard_search_form_unconfirmed",1],
+ for(const [kind,error,nav] of [["blocked","access_required",1],["post","asgard_search_section_unconfirmed",1],
   ["wrong","asgard_results_unconfirmed",2],["dup","asgard_results_unconfirmed",2],
   ["card-denial","access_required",3],["no-permission","site_not_allowed",0],
   ["redirect-wrong","asgard_order_unconfirmed",2],["redirect-denied","access_required",2],

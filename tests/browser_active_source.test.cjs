@@ -54,20 +54,20 @@ test('current DataLens Orders source keeps its tab while stripping state and oth
  assert.equal(p.queries.length,1);assert.equal(p.permissions.length,1);
 });
 
-test('product lookup explicitly binds only the selected Asgard document and expires',async()=>{
+test('product lookup remembers the selected site without a live document grant',async()=>{
  const url='https://asgard.market.yandex-team.ru/';
  const p=await popup(url);
- assert.equal(p.session.length,0);
  p.nodes.activeSourceRole.value='product_lookup';
  await p.click();
  assert.equal(p.queries.length,1);
+ assert.equal(p.permissions.length,1);
  assert.equal(p.shared.length,1);
- assert.equal(p.injected[0].target.tabId,7);
- const binding=p.session[0].maleniaInventoryAsgardTab;
- assert.equal(binding.documentId,'approved-document');assert.equal(binding.url,url);
- assert.ok(binding.expires>Date.now()&&binding.expires<=Date.now()+15*60*1000);
+ assert.equal(p.shared[0].tab.url,url);
+ assert.deepEqual(p.injected,[]);
+ assert.deepEqual(p.session,[]);
+ assert.match(p.nodes.activeSourceStatus.textContent,/сама откроет вкладку/);
  assert.equal(p.messages.length,0,"does not replace legacy source");
- const changed=await popup(url,{},true,{liveUrl:url+'other'});
- changed.nodes.activeSourceRole.value='product_lookup';await changed.click();
- assert.equal(changed.injected.length,0);assert.equal(changed.session.length,0);
+ const denied=await popup(url,{},false);
+ denied.nodes.activeSourceRole.value='product_lookup';await denied.click();
+ assert.equal(denied.shared.length,0);
 });
