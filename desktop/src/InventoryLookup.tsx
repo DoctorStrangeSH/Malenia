@@ -24,7 +24,7 @@ const labels:Record<string,string>={
   login_required:"Нужно войти в рабочую систему в браузере.",
   site_not_allowed:"Разреши расширению доступ к этой вкладке поиска.",
   extension_not_connected:"Не вижу Browser Bridge. Проверь, что расширение запущено.",
-  unknown_action:"Нужно обновить Browser Bridge до 1.9.3 или новее.",
+  unknown_action:"Нужно обновить Browser Bridge до 1.9.4 или новее.",
   browser_timeout:"Не дождалась ответа браузера. Результат не подтверждён.",
   share_search_tabs_first:"Заново передай обе вкладки поиска через Browser Bridge.",
   select_tab:"Выбери точный лист инвентаризации.",
@@ -79,7 +79,7 @@ export function InventoryLookup({tabs,spreadsheetUrl,inventoryYear,disabled,onBu
       setError(key?labels[key]:writeProduct?"Не получила результат. Проверь ячейку перед повтором.":"Не удалось проверить заказ. Ничего не изменено.");
     }finally{locked.current=false;setPending(false);onBusy(false);}
   }
-  return <section className="sources-notice" aria-label="Поиск и сверка товара">
+  return <section className="sources-notice inventory-lookup" aria-label="Поиск и сверка товара">
     <strong>Поиск и сверка товара</strong>
     <p>Маления сама берёт следующий прямой номер из листа, ищет состав в Asgard и сверяет товар с Трекером. Тикеты не меняет.</p>
     {!ready?<p>Открой пустые страницы поиска «Заказы» в Asgard и «Задачи» в Трекере. На каждой в Browser Bridge выбери «Поиск и сверка товара» и нажми «Использовать эту вкладку».</p>:null}

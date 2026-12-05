@@ -157,6 +157,16 @@ fs.mkdirSync(output,{recursive:true});
   await select.selectOption({label:"16.11.2026"});
   await page.getByText("2026-11-16",{exact:true}).waitFor();
   const lookup=page.getByRole("region",{name:"Поиск и сверка товара"});
+  await lookup.getByRole("button",{name:"Проверить один заказ",exact:true}).waitFor();
+  for(const width of [1440,850]){
+    await page.setViewportSize({width,height:1000});
+    const heading=await lookup.locator("strong").first().boundingBox();
+    const button=await lookup.getByRole("button",{name:"Проверить один заказ",exact:true}).boundingBox();
+    const box=await lookup.boundingBox();
+    assert.ok(heading&&button&&box&&button.y>heading.y+heading.height&&button.x+button.width<=box.x+box.width+1,
+      "inventory lookup stays stacked inside its panel at width "+width);
+  }
+  await page.setViewportSize({width:1440,height:1000});
   await lookup.getByRole("button",{name:"Проверить один заказ",exact:true}).click();
   await lookup.getByText("Тестовый товар (Вариант А) · SSKU 70001").waitFor();
   await lookup.getByRole("link",{name:"Открыть найденный тикет"}).waitFor();

@@ -1,0 +1,70 @@
+const assert=require("node:assert/strict");
+const {JSDOM}=require("jsdom");
+const fs=require("node:fs");
+const vm=require("node:vm");
+const code=fs.readFileSync("browser-extension/agent-browser.js","utf8");
+const root="https://asgard.market.yandex-team.ru", order="00070000041";
+const menu='<nav><button role="tab">Заказы</button><button role="tab">Логистические заказы</button><button role="tab">Обратный поток</button></nav>';
+const ordinary='<input placeholder="Заказ"><input placeholder="Возврат"><input placeholder="Телефон" type="tel"><input placeholder="Email" type="email"><input placeholder="UID"><button aria-haspopup="menu">Дополнительно</button>';
+async function fixture(kind){
+ let dom,calls=[],close=0;
+ const paint=page=>{
+   const d=dom.window.document;
+   d.body.innerHTML='<main><h1>Поиск</h1>'+menu+(page==="returns"?'<section><input placeholder="Внешний ID заказа"><input placeholder="Штрихкод коробки"><button>Найти</button></section>':
+     '<section>'+ordinary+(kind==="occupied"?'<input placeholder="Дополнительно" value="existing">':'')
+     +(kind==="duplicate-field"?'<input placeholder="Заказ">':'')
+     +(kind==="ambiguous-button"?'<button>Поиск</button><button>Найти</button>':
+       kind==="enter"?'<button aria-label="Неизвестный значок"></button>':
+       kind==="icon"?'<button><svg data-icon="search"></svg></button>':'<button aria-label="Поиск"></button>')
+     +'</section>')+'</main>';
+   d.querySelector("nav button").onclick=()=>{calls.push("orders");paint("orders");};
+   for(const input of d.querySelectorAll("input"))input.addEventListener("input",()=>calls.push(input.placeholder));
+   const field=d.querySelector('input[placeholder="Заказ"]');
+   const find=()=>{
+      assert.equal(field.value,order);
+      calls.push("search");
+      d.body.innerHTML=kind==="denied-after"?'<div role="dialog">Доступ запрещён<form><input><button>Отправить</button></form></div>':
+        '<main>RU Заказ '+order+'\nСостав заказа\nТестовый товар\nSSKU: 70001\nКомментарии по заказу\nСкрыто</main>';
+      const submit=d.querySelector('form button');
+      if(submit)submit.onclick=()=>calls.push("denied click");
+   };
+   d.querySelector('button[aria-label="Поиск"],button:has(svg)')?.addEventListener("click",find);
+   if(kind==="enter"){field.onkeydown=e=>{if(e.key==="Enter")find()};}
+   if(kind==="denied-before")d.body.insertAdjacentHTML("beforeend",'<div role="dialog">Доступ запрещён<button>Отправить</button></div>');
+ };
+ const chrome={
+  permissions:{async contains(){return true}},
+  tabs:{async create({url,active}){
+    assert.equal(active,false);
+    dom=new JSDOM("<body></body>",{url,runScripts:"outside-only"});
+    Object.defineProperty(dom.window.HTMLElement.prototype,"innerText",{get(){return this.textContent}});
+    dom.window.HTMLElement.prototype.getClientRects=function(){return [{}]};
+    paint(kind==="switch"?"returns":"orders");
+    return {id:21};
+   },
+   async get(){return {id:21,status:"complete",url:dom.window.location.href}},
+   async update(){throw Error("No guessed navigation")},async remove(){close++}},
+  scripting:{async executeScript({func,args}){dom.window.args=args;return [{result:await dom.window.eval("("+func.toString()+")(...args)")}]}}
+ };
+ const ctx={URL,chrome,module:{exports:{}},setTimeout:(fn)=>setTimeout(fn,1),Date};
+ vm.createContext(ctx);vm.runInContext(code,ctx);
+ try{
+  const result=await ctx.module.exports.perform({action:"lookup_direct_asgard",args:{order,search_url:root+"/search"}});
+  return {result,calls,close};
+ }finally{dom?.window.close()}
+}
+(async()=>{
+ for(const kind of ["plain","switch","icon","enter","denied-after"]){
+  const r=await fixture(kind);
+  assert.deepEqual(r.calls,[...(kind==="switch"?["orders"]:[]),"Заказ","search"],kind);
+  assert.equal(r.close,1);
+  if(kind==="denied-after")assert.equal(r.result.error,"access_required");
+  else {assert.match(r.result.text,/Тестовый товар/);assert.doesNotMatch(r.result.text,/Скрыто/);}
+ }
+ for(const kind of ["occupied","duplicate-field","ambiguous-button","denied-before"]){
+  const r=await fixture(kind);
+  assert.deepEqual(r.calls,[],kind);
+  assert.equal(r.result.error,kind==="denied-before"?"access_required":"asgard_search_form_unconfirmed",kind);
+ }
+ console.log("9 Asgard UI cases passed: Orders tab, exact input, search button and Enter, never interact with access prompts.");
+})().catch(err=>{console.error(err);process.exitCode=1;});

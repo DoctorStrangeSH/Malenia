@@ -840,3 +840,5 @@ details.card[open]>summary{margin-bottom:14px}
 .task-checkpoint textarea{width:100%;resize:vertical;padding:5px 8px;color:var(--text);background:#11141b;border:1px solid var(--line,#303547);border-radius:6px;font:inherit}
 .task-checkpoint-actions{display:flex;flex-wrap:wrap;gap:6px}
 .task-checkpoint button{padding:5px 9px;border-radius:6px}
+
+.inventory-lookup{display:grid;grid-template-columns:minmax(0,1fr);align-items:stretch;min-width:0}.inventory-lookup>p,.inventory-lookup [role="status"]>p{margin:0}.inventory-lookup select{width:100%;min-width:0}.inventory-lookup .google-actions{flex-wrap:wrap}

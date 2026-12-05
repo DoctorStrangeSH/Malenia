@@ -2,7 +2,7 @@ name: Desktop checks
 
 on:
   push:
-    branches: ["main", "feat/**", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write"]
+    branches: ["main", "feat/**", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui"]
   pull_request:
     branches: ["main"]
 
@@ -52,6 +52,8 @@ jobs:
           node scripts/verify-direct-asgard-preview.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/verify-inventory-tracker.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-asgard-orders-ui.cjs
       - name: Test DataLens empty results with real React controls
         shell: pwsh
         run: |
