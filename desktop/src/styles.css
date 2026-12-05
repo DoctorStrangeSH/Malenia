@@ -887,3 +887,32 @@ details.card[open]>summary{margin-bottom:14px}
 @media(max-width:460px){.assistant-work{gap:6px}.assistant-work-icon{display:none}.assistant-hero{border-radius:16px}.chat .assistant-home{padding-top:12px}}
 
 .content-chat>.toast{position:static;align-self:center;flex:none;margin:8px 14px 0;max-width:calc(100% - 28px)}
+
+/* Workspace pages use the same graphite and violet as the assistant home. */
+.workspace-content{max-width:1120px;margin-inline:auto;min-width:0}
+.workspace-heading{display:flex;align-items:center;gap:14px;padding:clamp(15px,2.4vw,26px);margin:0 0 16px;min-width:0;border:1px solid #3d3552;border-radius:18px;background:radial-gradient(ellipse at 0 4%,#31264a 0%,#201b2c 38%,#17171f 84%)}
+.workspace-emblem{display:grid;place-items:center;width:46px;height:46px;flex:none;border:1px solid #6a548e;border-radius:13px;background:#372a52;color:#dbc9ff}
+.workspace-title{min-width:0;flex:1}
+.workspace-title h1{margin:0;color:#f4eeff;font-size:clamp(22px,3vw,33px);line-height:1.12;font-weight:680;letter-spacing:-.035em;overflow-wrap:anywhere}
+.workspace-title p{margin:6px 0 0;max-width:65ch;font-size:13px;color:#c9bfd4;line-height:1.45;overflow-wrap:anywhere}
+.workspace-heading-action{flex:none}
+.workspace-content .section-tabs{padding:4px;gap:3px;margin:0 0 17px;border:1px solid #363142;border-radius:12px;background:#161620}
+.workspace-content .section-tabs button{min-width:0;margin:0;padding:8px 10px;border:1px solid transparent;border-radius:8px;color:#c6bdcf;font-size:13px}
+.workspace-content .section-tabs button:hover{background:#212031;color:#f0e9fa}
+.workspace-content .section-tabs button[aria-current="page"]{background:#2c2441;border-color:#5e4c84;color:#f0e7ff}
+.workspace-content .tool-back{display:inline-flex;align-items:center;gap:6px;padding:4px 2px;margin-bottom:10px}
+.workspace-content .tool-feature{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;width:100%;text-align:left;gap:14px;padding:16px;border:1px solid #423958;border-radius:16px;background:#1b1928}
+.workspace-content .tool-feature:hover{background:#231e34;border-color:#78639d}
+.tool-feature .tool-icon{color:#dac8ff}.tool-feature-copy{min-width:0;overflow-wrap:anywhere}
+.tool-feature-tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:9px}
+.tool-feature-tags span{padding:3px 7px;border-radius:7px;background:#2c2541;color:#d6c8ea;font-size:11px}
+.workspace-content .system-details{padding:10px 12px;border:1px solid #40374f;border-radius:12px;background:#1a1824}
+.workspace-content .system-details summary{color:#ddd0eb;font-size:13px;font-weight:600}
+.workspace-content .system-details .settings-links{margin:10px 0 0}
+.workspace-content :is(.section-tabs button,.tool-feature,.tool-back,.system-details summary):focus-visible{outline:2px solid #bea5ff;outline-offset:2px}
+@media(max-width:650px){.workspace-heading{gap:10px;flex-wrap:wrap}.workspace-emblem{width:38px;height:38px}.workspace-heading-action{margin-left:48px}.workspace-content .tool-feature{gap:9px;padding:12px}.workspace-content .section-tabs button{padding:7px 8px}}
+@media(max-width:430px){.workspace-heading-action{margin-left:0}.workspace-heading .workspace-title{flex-basis:60%}.workspace-title p{font-size:12px}.workspace-content .tool-feature .tool-icon{width:36px;height:36px}}
+.workspace-content .tool-catalog{max-width:none}
+.workspace-content .tool-feature .tool-icon{background:#322648;border:1px solid #655083;color:#e0cffb}
+.workspace-content .tool-feature>svg{color:#c8b4ef}
+.workspace-content .tool-feature:hover{box-shadow:none}

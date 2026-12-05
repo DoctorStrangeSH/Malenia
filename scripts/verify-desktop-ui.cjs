@@ -159,12 +159,25 @@ fs.mkdirSync(output,{recursive:true});
   assert.equal(saved.terms,"Аномалии");
   assert.equal(saved.instructions,"Сначала запроси номер обращения.");
   await mainNav.getByRole("button",{name:"Инструменты",exact:true}).click();
-  await page.screenshot({path:path.join(output,"02-tools.png"),fullPage:true});
+  await page.getByRole("heading",{name:"Инструменты",exact:true}).waitFor();
+  assert.equal(await page.locator(".tool-feature").count(),1);
+  await page.screenshot({path:path.join(output,"02-tools.png"),fullPage:true,animations:"disabled"});
   await mainNav.getByRole("button",{name:"Настройки",exact:true}).click();
   await page.getByRole("heading",{name:"Как Маления выбирает модель"}).waitFor();
   await page.screenshot({path:path.join(output,"02-models.png"),fullPage:true});
+  const settingsNav=page.getByRole("navigation",{name:"Разделы настроек"});
+  assert.equal(await settingsNav.getByRole("button",{name:"Модели ИИ",exact:true}).getAttribute("aria-current"),"page");
+  await settingsNav.getByRole("button",{name:"Система",exact:true}).click();
+  const diagnostic=page.getByRole("button",{name:"Диагностика расширения",exact:true});
+  assert.equal(await diagnostic.isVisible(),false);
+  await page.locator(".system-details summary").click();
+  await diagnostic.waitFor();
+  await page.screenshot({path:path.join(output,"workspace-system.png"),fullPage:true});
+
   await page.getByRole("navigation",{name:"Разделы настроек"}).getByRole("button",{name:"Сервер",exact:true}).click();
   await page.getByText("Сервер выключен").waitFor();
+  assert.equal(await settingsNav.getByRole("button",{name:"Сервер",exact:true}).getAttribute("aria-current"),"page");
+
   await page.getByRole("navigation",{name:"Разделы настроек"}).getByRole("button",{name:"Подключения",exact:true}).click();
   await page.getByRole("button",{name:/Яндекс Браузер/}).click();
   await page.getByRole("button",{name:"Открыть папку расширения",exact:true}).click();
