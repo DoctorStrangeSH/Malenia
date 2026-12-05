@@ -17,7 +17,8 @@ fs.mkdirSync(output,{recursive:true});
   const errors=[];page.on("pageerror",e=>errors.push(String(e)));
   await page.addInitScript(()=>{
    const base="https://docs.google.com/spreadsheets/d/demo/edit";
-   const state=window.__uiMock={running:false,authorized:false,extensionId:null,skills:Array.from({length:1000},(_,i)=>({id:"rule-"+i,title:"Правило "+i,terms:"",description:"",instructions:"Шаг "+i,status:"approved",builtin:false})),calls:[],job:null,kb:{folder:"",repo:"",branch:"",has_token:false,documents:0,sections:0,items:[],last_sync:null,status:{state:"idle",error:null}}};
+   const restarted=sessionStorage.getItem("mock-restarted")==="yes";
+   const state=window.__uiMock={running:restarted,authorized:restarted,extensionId:null,skills:Array.from({length:1000},(_,i)=>({id:"rule-"+i,title:"Правило "+i,terms:"",description:"",instructions:"Шаг "+i,status:"approved",builtin:false})),calls:[],job:null,kb:{folder:"",repo:"",branch:"",has_token:false,documents:0,sections:0,items:[],last_sync:null,status:{state:"idle",error:null}}};
    window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
     state.calls.push({command,args});
     if(command==="start_agent"){state.running=true;return "Маления запущена";}
@@ -291,6 +292,52 @@ fs.mkdirSync(output,{recursive:true});
    await openInventory();
    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth), "inventory overflow at "+width);
   }
+  // Reload the actual frontend and let all component memory go away.
+  await page.evaluate(()=>sessionStorage.setItem("mock-restarted","yes"));
+  await page.reload();
+  await openInventory();
+  await select.locator("option",{hasText:"16.11.2026"}).waitFor({state:"attached"});
+  await select.selectOption({label:"16.11.2026"});
+  const previous=lookup.getByRole("checkbox",{name:"Записывать результат в выбранный лист"});
+  await lookup.getByText("Сохранённая проверка",{exact:true}).waitFor();
+  assert.equal(await previous.isChecked(),false);
+  assert.equal(await previous.isDisabled(),true);
+  assert.equal(await page.evaluate(()=>window.__uiMock.calls.some(c=>c.command==="preview_inventory_lookup")),false);
+  await lookup.getByRole("button",{name:"Продолжить сверку без записи"}).click();
+  await lookup.getByText("Тестовый товар (Вариант А) · SSKU 70001").waitFor();
+  assert.equal(await previous.isDisabled(),true,"read-only cannot clear a pending write");
+  await lookup.getByRole("button",{name:"Я проверил ячейку",exact:true}).click();
+  assert.equal(await previous.isEnabled(),true);
+  assert.equal(await previous.isChecked(),false);
+  const retry=await page.evaluate(()=>window.__uiMock.calls.find(c=>c.command==="preview_inventory_lookup").args);
+  assert.deepEqual([retry.afterRow,retry.writeProduct],[0,false]);
+  const savedFields=await page.evaluate(()=>Object.keys(localStorage).filter(key=>key.startsWith("malenia:inventory-lookup:v1:")).map(key=>[key,JSON.parse(localStorage.getItem(key))]));
+  assert.ok(savedFields.every(([key,value])=>/^[a-f0-9]{64}$/.test(key.split(":").at(-1))&&
+      !["products","ticket_url","spreadsheetUrl","order"].some(field=>field in value)));
+  // A different sheet has its own checkpoint.
+  await select.selectOption({label:"15.11.2026"});
+  await lookup.getByRole("button",{name:"Проверить один заказ",exact:true}).waitFor();
+  assert.equal(await previous.isEnabled(),true);
+  await lookup.getByRole("button",{name:"Проверить один заказ",exact:true}).click();
+  await lookup.getByText("Тестовый товар (Вариант А) · SSKU 70001").waitFor();
+  await page.reload();
+  await openInventory();
+  await lookup.getByText("Сохранённая проверка",{exact:true}).waitFor();
+  await lookup.getByRole("button",{name:"Проверить следующий заказ",exact:true}).click();
+  await lookup.getByText("Дальше нет готовых строк с прямыми номерами заказов.").waitFor();
+  const next=await page.evaluate(()=>window.__uiMock.calls.find(c=>c.command==="preview_inventory_lookup").args);
+  assert.deepEqual([next.afterRow,next.writeProduct],[2,false]);
+  // Reload before an attempted write's response, not only after an uncertain response.
+  await previous.check();
+  await page.evaluate(()=>{window.__uiMock.deferLookup=true;});
+  await lookup.getByRole("button",{name:"Проверить и заполнить строку",exact:true}).click();
+  await lookup.getByRole("progressbar",{name:"Сверка заказа выполняется"}).waitFor();
+  await page.reload();
+  await openInventory();
+  await lookup.getByText("Предыдущая проверка не подтвердила завершение.",{exact:false}).waitFor();
+  assert.equal(await previous.isChecked(),false);
+  assert.equal(await previous.isDisabled(),true);
+  assert.equal(await page.evaluate(()=>window.__uiMock.calls.some(c=>c.command==="preview_inventory_lookup")),false);
   assert.deepEqual(errors,[]);
   console.log("Desktop UI: local browser setup and explicit replacement confirmation, assistant-first launch, persistent conversation and draft, tool search and categories, connections, inventory as a selected tool, exact sheet selection, pause/restart/completion and four destinations at three widths passed.");
  }finally{if(browser)await browser.close();server.kill();}

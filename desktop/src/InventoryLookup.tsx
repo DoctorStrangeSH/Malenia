@@ -1,5 +1,8 @@
-import {useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
+import {decodeInventoryCheckpoint,inventoryCheckpointKey,needsWriteReview,type InventoryCheckpoint} from "./inventoryCheckpoint";
+
+const activeInventoryChecks=new Set<string>();
 
 type SharedTab={id:string;title:string;url:string};
 type Lookup={outcome:string;source_row?:number;tracker_checked:boolean;blocked_source?:string;
@@ -31,6 +34,7 @@ const labels:Record<string,string>={
   access_required:"Нет доступа к странице. Запрос доступа не отправлялся.",
   login_required:"Нужно войти в рабочую систему в браузере.",
   site_not_allowed:"Разреши расширению доступ к этой вкладке поиска.",
+  inventory_lookup_busy:"Предыдущая сверка ещё выполняется. Дождись её завершения.",
   extension_not_connected:"Не вижу Browser Bridge. Проверь, что расширение запущено.",
   unknown_action:"Нужно обновить Browser Bridge до 1.9.5 или новее.",
   browser_timeout:"Не дождалась ответа браузера. Результат не подтверждён.",
@@ -69,26 +73,83 @@ export function InventoryLookup({tabs,spreadsheetUrl,inventoryYear,disabled,onBu
   const [pending,setPending]=useState(false),[report,setReport]=useState<Lookup|null>(null);
   const [afterRow,setAfterRow]=useState(0),[error,setError]=useState(""),[writeProduct,setWriteProduct]=useState(false),[writeUnknown,setWriteUnknown]=useState(false);
   const locked=useRef(false);
+  const [checkpointKey,setCheckpointKey]=useState<string|null>(null);
+  const [checkpointReady,setCheckpointReady]=useState(false);
+  const [checkpointIssue,setCheckpointIssue]=useState(false);
+  const [saved,setSaved]=useState<InventoryCheckpoint|null>(null);
+  const [restored,setRestored]=useState(false);
+  const [writeReview,setWriteReview]=useState(false);
+  useEffect(()=>{
+    let current=true;
+    async function restore(){
+      try{
+        const key=await inventoryCheckpointKey(spreadsheetUrl,inventoryYear);
+        if(!current)return;
+        if(!key){setCheckpointIssue(true);return;}
+        const raw=localStorage.getItem(key);
+        const saved=decodeInventoryCheckpoint(raw);
+        if(raw&&!saved){setCheckpointIssue(true);return;}
+        setCheckpointKey(key);setSaved(saved);setRestored(!!saved&&(saved.year===inventoryYear||needsWriteReview(saved)));
+        if(saved){
+          setAfterRow(saved.year===inventoryYear?saved.cursor:0);setWriteReview(needsWriteReview(saved));
+          // Never restore a write toggle or interpret an old result as a fresh match.
+        }
+      }catch{if(current)setCheckpointIssue(true);}
+      finally{if(current)setCheckpointReady(true);}
+    }
+    void restore();
+    return()=>{current=false;};
+  },[spreadsheetUrl,inventoryYear]);
   const aSites=urls(tabs,false),tSites=urls(tabs,true);
   const selectedA=asgard|| (aSites.length===1 ? aSites[0].url : "");
   const selectedT=tracker|| (tSites.length===1 ? tSites[0].url : "");
   const asgardReady=aSites.some(x=>x.url===selectedA),trackerReady=tSites.some(x=>x.url===selectedT);
   const ready=asgardReady&&trackerReady;
   const reset=()=>{setAfterRow(0);setReport(null);setError("");};
+  function persist(value:InventoryCheckpoint){
+    if(!checkpointKey)return false;
+    try{localStorage.setItem(checkpointKey,JSON.stringify(value));setSaved(value);return true;}
+    catch{setCheckpointIssue(true);return false;}
+  }
+  function acknowledgeWrite(){
+    if(pending||disabled||!saved||!writeReview)return;
+    if(checkpointKey&&activeInventoryChecks.has(checkpointKey)){setError("Предыдущая проверка ещё выполняется. Дождись её завершения.");return;}
+    const value:InventoryCheckpoint={v:1,cursor:afterRow,writes:false,year:inventoryYear,phase:"stopped"};
+    if(persist(value)){setWriteReview(false);setWriteUnknown(false);setWriteProduct(false);}
+  }
   async function check(cursor:number){
-    if(locked.current||!ready||disabled||writeUnknown)return;
-    locked.current=true;setAfterRow(cursor);setReport(null);setError("");setPending(true);onBusy(true);
+    if(locked.current||!ready||disabled||!checkpointReady||writeUnknown||
+       writeProduct&&(checkpointIssue||writeReview||!checkpointKey))return;
+    if(checkpointKey&&activeInventoryChecks.has(checkpointKey)){
+      setError("Предыдущая проверка ещё выполняется. Дождись её завершения.");return;
+    }
+    locked.current=true;
+    // Keep an unresolved write even during a new read-only verification.
+    const retainWriteReview=writeReview&&!writeProduct;
+    const intent:InventoryCheckpoint={v:1,cursor,writes:writeProduct,year:inventoryYear,phase:"running"};
+    if(!retainWriteReview&&!persist(intent)&&writeProduct){locked.current=false;return;}
+    if(checkpointKey)activeInventoryChecks.add(checkpointKey);
+    setRestored(false);setAfterRow(cursor);setReport(null);setError("");setPending(true);onBusy(true);
     try{
       const result=await invoke<{preview:Lookup}>("preview_inventory_lookup",{
         spreadsheetUrl,searchUrl:selectedA,trackerUrl:selectedT,afterRow:cursor,inventoryYear,writeProduct
       });
-      setReport(result.preview);
-      if(result.preview.sheet_write==="naming_write_unconfirmed")setWriteUnknown(true);
+      const preview=result.preview;
+      setReport(preview);
+      const unknown=writeProduct&&(!preview.sheet_write||preview.sheet_write==="naming_write_unconfirmed");
+      if(!retainWriteReview){
+        const compact=decodeInventoryCheckpoint(JSON.stringify({...intent,phase:unknown?"write_unconfirmed":"result",
+          outcome:preview.outcome,row:preview.source_row,trackerChecked:preview.tracker_checked,
+          sheetWrite:preview.sheet_write,blockedSource:preview.blocked_source}));
+        if(!(compact&&persist(compact))&&writeProduct)setWriteReview(true);
+      }
+      if(unknown){setWriteReview(true);setWriteUnknown(true);}
     }catch(e){
-      if(writeProduct)setWriteUnknown(true);
       const key=Object.keys(labels).find(code=>String(e).includes(code));
+      if(!retainWriteReview)persist({...intent,phase:writeProduct?"write_unconfirmed":"stopped",outcome:key});
+      if(writeProduct){setWriteReview(true);setWriteUnknown(true);}
       setError(key?labels[key]:writeProduct?"Не получила результат. Проверь ячейку перед повтором.":"Не удалось проверить заказ. Ничего не изменено.");
-    }finally{locked.current=false;setPending(false);onBusy(false);}
+    }finally{if(checkpointKey)activeInventoryChecks.delete(checkpointKey);locked.current=false;setPending(false);onBusy(false);}
   }
   return <section className="sources-notice inventory-lookup" aria-label="Поиск и сверка товара">
     <div className="inventory-section-heading"><strong>Поиск и сверка товара</strong>
@@ -107,16 +168,28 @@ export function InventoryLookup({tabs,spreadsheetUrl,inventoryYear,disabled,onBu
     </select></label>
     </div></details>
     <label className="decision-item" style={{display:"flex",alignItems:"center",gap:"0.5rem"}}>
-      <input type="checkbox" disabled={disabled||pending} checked={writeProduct} onChange={event=>{reset();setWriteUnknown(false);setWriteProduct(event.target.checked);}}/>
+      <input type="checkbox" disabled={disabled||pending||!checkpointReady||(!writeProduct&&(writeReview||checkpointIssue))} checked={writeProduct} onChange={event=>{if(!writeReview)reset();else {setReport(null);setError("");}setRestored(false);setWriteUnknown(false);setWriteProduct(event.target.checked);}}/>
       Записывать результат в выбранный лист
     </label>
     {writeProduct?<p>Заполняю только пустое «Наименование» при подтверждённом товаре. Если товаров несколько и грузоместо не подтверждено, отмечаю причину в пустом «Комментарий».</p>:null}
+    {checkpointIssue?<p className="inventory-run-note" role="status">Не удалось сохранить позицию для этого листа. Доступна только сверка без записи; для сохранения выбери точный лист.</p>:null}
+    {restored&&saved?<div className="inventory-result" role="status">
+      <strong>Сохранённая проверка</strong>
+      <p>{(saved.phase==="result"||saved.phase==="stopped")&&saved.year===inventoryYear?(labels[saved.outcome||""]||(saved.phase==="result"?"Результат сохранён.":"Проверка остановилась.")):saved.phase==="running"?"Предыдущая проверка не подтвердила завершение.":"Проверка остановилась."}
+      {saved.row&&saved.year===inventoryYear?` Последняя строка: ${saved.row}.`:""} Повторная сверка перечитает лист.</p>
+    </div>:null}
+    {writeReview?<div className="inventory-result">
+      <p>Перед новой записью проверь ячейку прошлого запуска в таблице.{saved?.row?` Строка ${saved.row}.`:""} Можно сверить заказ без записи.</p>
+      <button className="secondary" disabled={disabled||pending} onClick={acknowledgeWrite}>Я проверил ячейку</button>
+    </div>:null}
     {pending?<div className="inventory-run-note" role="status"><progress aria-label="Сверка заказа выполняется"/> Запрос выполняется. После ответа покажу, что удалось проверить.</div>:null}
     {writeUnknown?<p className="inventory-run-note" role="alert">Сначала проверь ячейку в таблице: результат записи неизвестен. Для повторной сверки без записи сними галочку.</p>:null}
     <div className="google-actions">
-      <button className="primary" disabled={!ready||disabled||pending||writeUnknown} onClick={()=>void check(afterRow)}>
-        {pending?"Сверяю заказ…":report||error?"Повторить проверку":writeProduct?"Проверить и заполнить строку":"Проверить один заказ"}
+      <button className="primary" disabled={!ready||disabled||pending||writeUnknown||!checkpointReady} onClick={()=>void check(afterRow)}>
+        {pending?"Сверяю заказ…":restored?"Продолжить сверку без записи":report||error?"Повторить проверку":writeProduct?"Проверить и заполнить строку":"Проверить один заказ"}
       </button>
+      {restored&&saved&&!writeReview&&saved.year===inventoryYear&&saved.phase==="result"&&saved.trackerChecked&&saved.row?
+        <button className="secondary" disabled={!ready||disabled||pending} onClick={()=>void check(saved.row!)}>Проверить следующий заказ</button>:null}
       {report?.source_row&&report.tracker_checked?<button className="secondary" disabled={disabled||pending||writeUnknown} onClick={()=>void check(report.source_row!)}>Проверить следующий заказ</button>:null}
     </div>
     {error?<p role="alert">{error}</p>:null}

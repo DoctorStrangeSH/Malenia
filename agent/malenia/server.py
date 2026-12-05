@@ -10,6 +10,7 @@ import sqlite3
 import socket
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
 from . import __version__
@@ -56,6 +57,7 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
     services.toolbox.sheets = sheets
     services.toolbox.web = ai_client.web
     pending_sheet_edits: dict[str, dict] = {}
+    inventory_lookup_lock = Lock()
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "MaleniaAgent/0.2"
@@ -349,6 +351,11 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                        for key in ("search_url", "tracker_url")):
                     self._send(422, {"error": "share_search_tabs_first"})
                     return
+                # The native request can survive a WebView reload. Do not start a
+                # second browser/write operation until that request has returned.
+                if not inventory_lookup_lock.acquire(blocking=False):
+                    self._send(409, {"error": "inventory_lookup_busy"})
+                    return
                 try:
                     source = sheets.read_active_sheet(payload["spreadsheet_url"])
                     from .inventory_lookup import inventory_lookup
@@ -363,6 +370,8 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                 except (GoogleSheetsError, ValueError) as error:
                     code = error.code if isinstance(error, GoogleSheetsError) else str(error)
                     self._send(422, {"error": code})
+                finally:
+                    inventory_lookup_lock.release()
                 return
 
             if parsed.path == "/v1/integrations/google-sheets/reset-order-batch":
