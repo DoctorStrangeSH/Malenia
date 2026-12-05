@@ -130,6 +130,40 @@ class LookupHttpTests(unittest.TestCase):
                     sheets.write_verified_inventory_cells.assert_called_once_with(
                         "test-sheet-01", 41, "03.10", [{"row": 2, "column": 6, "value": "Тестовый товар"}])
 
+                    # A second window or reload must not start another browser run
+                    # while the original authenticated request is still in flight.
+                    arrived, release = threading.Event(), threading.Event()
+                    errors = []
+                    def wait_for_result(*_args, **_kwargs):
+                        arrived.set()
+                        if not release.wait(5):
+                            raise RuntimeError("fixture not released")
+                        return {"error": "access_required"}
+                    services.browser.run.side_effect = wait_for_result
+                    request = Request(url, data=json.dumps(payload).encode(),
+                                      headers={"Authorization": "Bearer fixture", "Content-Type": "application/json"})
+                    def run_first():
+                        try:
+                            with urlopen(request, timeout=5) as response:
+                                self.assertEqual(json.load(response)["preview"]["outcome"], "access_required")
+                        except Exception as error:
+                            errors.append(error)
+                    worker = threading.Thread(target=run_first)
+                    worker.start()
+                    try:
+                        self.assertTrue(arrived.wait(5))
+                        with self.assertRaises(HTTPError) as occupied:
+                            urlopen(request, timeout=5)
+                        with occupied.exception as error:
+                            self.assertEqual(error.code, 409)
+                            self.assertEqual(json.load(error), {"error": "inventory_lookup_busy"})
+                    finally:
+                        release.set()
+                        worker.join(5)
+                    self.assertFalse(errors)
+                    with urlopen(request, timeout=5) as response:
+                        self.assertEqual(response.status, 200)
+
                 finally:
                     server.shutdown()
                     thread.join(5)
