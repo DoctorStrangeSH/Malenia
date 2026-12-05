@@ -1,3 +1,4 @@
+import {InventoryLookup} from "./InventoryLookup";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {WorkspaceDialog} from "./WorkspaceDialog";
 import {KnowledgePage} from "./KnowledgePage";
@@ -385,10 +386,15 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
       {inventaReportUrl===sheetUrl&&inventaReport?.analysis.identification?<div className="sources-notice">
         <b>Подготовка к опознанию</b>{inventaReport.analysis.identification.blocker?
           <p>{({select_tab:"Выбери точную вкладку Инвента.",ambiguous_columns:"В листе есть неоднозначные заголовки.",unverified_date:"Не удалось подтвердить дату листа."} as Record<string,string>)[inventaReport.analysis.identification.blocker]||"Лист пока не готов к опознанию."}</p>:
-          <p>Дата опознания: {inventaReport.analysis.identification.inventory_date}. Готовы к поиску: {inventaReport.analysis.identification.ready} · Нужна проверка исходных данных: {inventaReport.analysis.identification.review}. Asgard и Трекер ещё не проверялись.</p>}
+          <p>Дата опознания: {inventaReport.analysis.identification.inventory_date}. Готовы к поиску: {inventaReport.analysis.identification.ready} · Нужна проверка исходных данных: {inventaReport.analysis.identification.review}. Это результат чтения листа, не сверки с Asgard и Трекером.</p>}
         {inventaReport.analysis.identification.blocker==="unverified_date"&&sheetUrl&&!loadingSheets?
           <InventoryYearPreview key={sheetUrl} busy={busy||runBusy} run={year=>void analyzeActiveInventa(year)}/>:null}
       </div>:null}
+      {inventaReportUrl===sheetUrl&&inventaReport?.analysis.identification?.inventory_date&&
+        !inventaReport.analysis.identification.blocker&&(inventaReport.analysis.identification.routes?.direct??0)>0?
+        <InventoryLookup key={sheetUrl+"|"+inventaReport.analysis.identification.inventory_date}
+          tabs={tabs} spreadsheetUrl={sheetUrl} inventoryYear={Number(inventaReport.analysis.identification.inventory_date.slice(0,4))}
+          disabled={busy||runBusy||loadingSheets||!connected||!sheetsAuthorized} onBusy={setBusy}/>:null}
       {!sheetsAuthorized?<div className="work-empty"><Plug size={24}/><b>Подключите Google Sheets</b><p>Это нужно для чтения инвентаризации и сохранения результатов.</p><button className="secondary" onClick={onOpenConnections}>Настроить подключение <ArrowUpRight size={15}/></button></div>:!sheetUrl?<div className="work-empty"><Globe2 size={24}/><b>Передайте таблицу из браузера</b><p>Откройте инвентаризацию → расширение Малении → «Использовать эту вкладку».</p></div>:null}
       {needsYear?<label>Уточни только год для листа «{selectedTitle}»<input type="number" min="1900" max="9999" value={clarifiedYear} onChange={e=>setClarifiedYear(e.target.value)}/><small>День и месяц уже взяты из названия. В данных листа не нашлось однозначного года.</small></label>:null}
       {loadingSheets?<p role="status">Загружаю названия листов и дату…</p>:null}

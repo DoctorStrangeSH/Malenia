@@ -34,7 +34,7 @@ _MIXED_SEARCH = re.compile(r"(?im)^[ \t]*Комбинированный поис
 _DONE = re.compile(r"(?im)^[ \t]*(?:Переоткрыть|(?:Статус[ \t]*:[ \t]*)?Передан по маршруту)[ \t]*$")
 
 
-def _asgard_products(body: str, order: str) -> tuple[tuple[str, str], ...] | None:
+def _asgard_products(body: str, order: str, *, preserve_title: bool = False) -> tuple[tuple[str, str], ...] | None:
     # Only the basket, not adjacent customer fields or comments.
     headings = list(_CONTENTS.finditer(body))
     if set(_ASGARD_HEADER.findall(body)) != {order} or len(headings) != 1:
@@ -56,7 +56,7 @@ def _asgard_products(body: str, order: str) -> tuple[tuple[str, str], ...] | Non
             title += " " + lines[1]
         if not 4 <= len(title) <= 360 or title.casefold().startswith(("ssku", "цена:", "категория:")):
             return None
-        products.append((marker[1], _norm(title)))
+        products.append((marker[1], " ".join(title.split()) if preserve_title else _norm(title)))
         start = marker.end()
     # Any visible but unidentified remaining row makes the basket incomplete.
     if basket[start:].strip() or not products or len({sku for sku, _ in products}) != len(products):

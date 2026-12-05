@@ -12,7 +12,7 @@ import time
 import uuid
 from typing import Any
 
-ACTIONS = {"open", "read", "type", "click", "back", "read_shared", "lookup_direct_asgard"}
+ACTIONS = {"open", "read", "type", "click", "back", "read_shared", "lookup_direct_asgard", "lookup_inventory_tracker"}
 MAX_RESULT = 400_000
 COMMAND_TTL = 90
 

@@ -1,0 +1,93 @@
+import {useRef,useState} from "react";
+import {invoke} from "@tauri-apps/api/core";
+
+type SharedTab={id:string;title:string;url:string};
+type Lookup={outcome:string;source_row?:number;tracker_checked:boolean;blocked_source?:string;
+  candidates_checked?:number;products?:{ssku:string;title:string}[];ticket_url?:string};
+
+const labels:Record<string,string>={
+  exact_match:"Найден один тикет: совпали номер заказа, точное наименование и вариант товара, а также СЦ.",
+  already_routed:"Нашла точное совпадение, но тикет уже передан по маршруту.",
+  no_exact_match:"В результатах Трекера нет точного совпадения заказа, товара и СЦ.",
+  ambiguous_match:"Совпадение неоднозначно. Не выбираю тикет наугад.",
+  no_more_direct_orders:"Дальше нет готовых строк с прямыми номерами заказов.",
+  asgard_search_form_unconfirmed:"Не распознала форму поиска Asgard. Это не означает, что заказа нет.",
+  asgard_results_unconfirmed:"Asgard не показал однозначную карточку заказа.",
+  asgard_navigation_unconfirmed:"Asgard открыл другую страницу. Проверка не завершена.",
+  asgard_order_unconfirmed:"Не удалось подтвердить номер заказа и полный состав корзины в Asgard.",
+  tracker_search_form_unconfirmed:"Не распознала форму поиска Трекера. Результат не подтверждён.",
+  tracker_results_unconfirmed:"Не удалось подтвердить полноту результатов Трекера.",
+  tracker_navigation_unconfirmed:"Трекер открыл другую страницу. Проверка не завершена.",
+  tracker_cards_incomplete:"Не удалось проверить детали всех подходящих тикетов.",
+  tracker_candidate_limit:"Трекер вернул больше результатов, чем может проверить этот тест.",
+  access_required:"Нет доступа к странице. Запрос доступа не отправлялся.",
+  login_required:"Нужно войти в рабочую систему в браузере.",
+  site_not_allowed:"Разреши расширению доступ к этой вкладке поиска.",
+  extension_not_connected:"Не вижу Browser Bridge. Проверь, что расширение запущено.",
+  unknown_action:"Нужно обновить Browser Bridge до 1.9.3 или новее.",
+  browser_timeout:"Не дождалась ответа браузера. Результат не подтверждён.",
+  share_search_tabs_first:"Заново передай обе вкладки поиска через Browser Bridge.",
+  select_tab:"Выбери точный лист инвентаризации.",
+  unverified_date:"Подтверди дату листа в разделе подготовки к опознанию.",
+  inventory_year_conflict:"Дата в исходном листе изменилась. Уточни год заново.",
+};
+function urls(tabs:SharedTab[],tracker:boolean):SharedTab[]{
+  return [...new Map(tabs.filter(tab=>{
+    try{
+      const url=new URL(tab.url);
+      if(url.protocol!=="https:"||url.username||url.password||url.port||url.search||url.hash)return false;
+      if(tracker)return ["st.yandex-team.ru","tracker.yandex-team.ru"].includes(url.hostname)&&/^\/(issues|search)\/?$/.test(url.pathname);
+      return url.hostname==="asgard.market.yandex-team.ru"&&!/^\/(order|orders)\/[0-9]+\/?$/.test(url.pathname);
+    }catch{return false;}
+  }).map(tab=>[tab.url,tab])).values()];
+}
+export function InventoryLookup({tabs,spreadsheetUrl,inventoryYear,disabled,onBusy}:{
+  tabs:SharedTab[];spreadsheetUrl:string;inventoryYear:number;disabled:boolean;onBusy:(busy:boolean)=>void
+}){
+  const [asgard,setAsgard]=useState(""),[tracker,setTracker]=useState("");
+  const [pending,setPending]=useState(false),[report,setReport]=useState<Lookup|null>(null);
+  const [afterRow,setAfterRow]=useState(0),[error,setError]=useState("");
+  const locked=useRef(false);
+  const aSites=urls(tabs,false),tSites=urls(tabs,true);
+  const selectedA=asgard|| (aSites.length===1 ? aSites[0].url : "");
+  const selectedT=tracker|| (tSites.length===1 ? tSites[0].url : "");
+  const ready=!!aSites.find(x=>x.url===selectedA)&&!!tSites.find(x=>x.url===selectedT);
+  const reset=()=>{setAfterRow(0);setReport(null);setError("");};
+  async function check(cursor:number){
+    if(locked.current||!ready||disabled)return;
+    locked.current=true;setAfterRow(cursor);setReport(null);setError("");setPending(true);onBusy(true);
+    try{
+      const result=await invoke<{preview:Lookup}>("preview_inventory_lookup",{
+        spreadsheetUrl,searchUrl:selectedA,trackerUrl:selectedT,afterRow:cursor,inventoryYear
+      });
+      setReport(result.preview);
+    }catch(e){
+      const key=Object.keys(labels).find(code=>String(e).includes(code));
+      setError(key?labels[key]:"Не удалось проверить заказ. Ничего не изменено.");
+    }finally{locked.current=false;setPending(false);onBusy(false);}
+  }
+  return <section className="sources-notice" aria-label="Поиск и сверка товара">
+    <strong>Поиск и сверка товара</strong>
+    <p>Маления сама берёт следующий прямой номер из листа, ищет состав в Asgard и сверяет товар с Трекером. Только чтение.</p>
+    {!ready?<p>Открой пустые страницы поиска «Заказы» в Asgard и «Задачи» в Трекере. На каждой в Browser Bridge выбери «Поиск и сверка товара» и нажми «Использовать эту вкладку».</p>:null}
+    <label>Страница поиска Asgard<select disabled={disabled||pending} value={aSites.some(t=>t.url===selectedA)?selectedA:""} onChange={e=>{setAsgard(e.target.value);reset();}}>
+      <option value="">Выбери переданную вкладку</option>{aSites.map(tab=><option key={tab.id} value={tab.url}>{tab.title||"Asgard"} · {new URL(tab.url).pathname}</option>)}
+    </select></label>
+    <label>Страница поиска Трекера<select disabled={disabled||pending} value={tSites.some(t=>t.url===selectedT)?selectedT:""} onChange={e=>{setTracker(e.target.value);reset();}}>
+      <option value="">Выбери переданную вкладку</option>{tSites.map(tab=><option key={tab.id} value={tab.url}>{tab.title||"Трекер"} · {new URL(tab.url).pathname}</option>)}
+    </select></label>
+    <div className="google-actions">
+      <button className="secondary" disabled={!ready||disabled||pending} onClick={()=>void check(afterRow)}>
+        {pending?"Сверяю заказ…":report||error?"Повторить проверку":"Проверить один заказ"}
+      </button>
+      {report?.source_row?<button className="secondary" disabled={disabled||pending} onClick={()=>void check(report.source_row!)}>Проверить следующий заказ</button>:null}
+    </div>
+    {error?<p role="alert">{error}</p>:null}
+    {report?<div role="status" aria-live="polite">
+      <p>{report.source_row?<b>Строка {report.source_row}. </b>:null}{labels[report.outcome]||"Не удалось подтвердить результат."}{report.blocked_source==="tracker"?" Источник: Трекер.":""}</p>
+      {report.products?.length?<><b>Товары из Asgard</b><ul>{report.products.map(item=><li key={item.ssku}>{item.title} · SSKU {item.ssku}</li>)}</ul></>:null}
+      <p>{report.tracker_checked?`Проверено тикетов: ${report.candidates_checked}.`:"Сверка с Трекером не завершена."} Ничего не изменено.</p>
+      {report.ticket_url?<a href={report.ticket_url} target="_blank" rel="noreferrer">Открыть найденный тикет</a>:null}
+    </div>:null}
+  </section>;
+}

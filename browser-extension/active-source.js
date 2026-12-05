@@ -4,13 +4,13 @@
   const roleSelect=document.getElementById('activeSourceRole');
   const title=document.getElementById('activeSourceTitle');
   const status=document.getElementById('activeSourceStatus');
-  const roles=['inventory','datalens','asgard'];
+  const roles=['inventory','datalens','asgard','product_lookup'];
   const labels={inventory:'Инвентаризация',datalens:'DataLens',asgard:'Asgard'};
   let active=null;
   const show=text=>{status.textContent=text;};
   const clean=url=>MaleniaAutomation.sourceUrl(url);
   function summary(targets){
-    return roles.map(role=>labels[role]+': '+(targets?.[role]?'сохранён ✓':'нужно выбрать')).join('\n');
+    return roles.filter(role=>role!=='product_lookup').map(role=>labels[role]+': '+(targets?.[role]?'сохранён ✓':'нужно выбрать')).join('\n');
   }
   chrome.storage.local.get('maleniaTargets').then(data=>show(summary(data?.maleniaTargets)))
     .catch(()=>show('Не удалось прочитать сохранённые источники.'));
@@ -19,7 +19,8 @@
     title.textContent=String(tab.title||new URL(tab.url).hostname).slice(0,120);
     const host=new URL(tab.url).hostname;
     roleSelect.value=host==='docs.google.com'&&/^\/spreadsheets\/d\//.test(new URL(tab.url).pathname)?'inventory':host==='datalens.yandex-team.ru'?'datalens':
-      host==='asgard.market.yandex-team.ru'?'asgard':'';
+      host==='asgard.market.yandex-team.ru'?'asgard':
+      ['st.yandex-team.ru','tracker.yandex-team.ru'].includes(host)?'product_lookup':'';
     button.disabled=false;
   }).catch(()=>{title.textContent='Открой рабочую HTTPS-вкладку и нажми расширение на ней.';});
   button.addEventListener('click',async()=>{
@@ -27,6 +28,19 @@
     button.disabled=true;
     try{
       const role=roleSelect.value,url=clean(active.url);
+      if(role==='product_lookup'){
+        const source=new URL(active.url);
+        const asgard=source.hostname==='asgard.market.yandex-team.ru'&&!/^\/(order|orders)\/[0-9]+\/?$/.test(source.pathname);
+        const tracker=['st.yandex-team.ru','tracker.yandex-team.ru'].includes(source.hostname)&&/^\/(issues|search)\/?$/.test(source.pathname);
+        if(source.protocol!=='https:'||source.port||source.username||source.password||source.search||source.hash||!(asgard||tracker)){
+          show('Открой пустую страницу поиска Asgard или Трекера, не карточку заказа или тикета.');return;
+        }
+        const granted=await chrome.permissions.request({origins:[source.origin+'/*']});
+        if(!granted){show('Разрешение на чтение сайта не предоставлено.');return;}
+        const response=await sendNativeMessage({type:'share_active_tab',request_id:crypto.randomUUID(),tab:sanitizedTab(active)});
+        if(!response?.ok)throw Error('share_failed');
+        show('Поиск и сверка товара: вкладка передана в Малению.');return;
+      }
       // Request within the click handler, before awaiting other operations.
       const allowed=await chrome.permissions.request({origins:[new URL(url).origin+'/*']});
       if(!allowed){show('Доступ не предоставлен. Источник не сохранён.');return;}

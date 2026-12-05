@@ -674,6 +674,23 @@ async fn analyze_active_inventa(state: State<'_, AgentState>, spreadsheet_url: S
 }
 
 #[tauri::command]
+async fn preview_inventory_lookup(state: State<'_, AgentState>, spreadsheet_url: String, search_url: String,
+    tracker_url: String, after_row: u32, inventory_year: Option<u16>) -> Result<Value, String> {
+    if spreadsheet_url.len() > 2048 || !spreadsheet_url.starts_with("https://docs.google.com/spreadsheets/d/")
+        || search_url.len() > 500 || tracker_url.len() > 500 || after_row > 10_001 {
+        return Err("invalid_inventory_lookup".to_string());
+    }
+    let token = state.token.lock().map_err(|_| "Состояние агента недоступно".to_string())?
+        .clone().ok_or_else(|| "Сначала запустите агента".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        api_post_json(&token, "/v1/integrations/google-sheets/preview-inventory-lookup",
+            serde_json::json!({"spreadsheet_url": spreadsheet_url, "search_url": search_url,
+                "tracker_url": tracker_url, "after_row": after_row, "inventory_year": inventory_year}),
+            Duration::from_secs(155))
+    }).await.map_err(|_| "Не удалось выполнить проверку заказа".to_string())?
+}
+
+#[tauri::command]
 async fn check_first_inventa_order(state: State<'_, AgentState>, spreadsheet_url: String) -> Result<Value, String> {
     if spreadsheet_url.len() > 2048 || !spreadsheet_url.starts_with("https://docs.google.com/spreadsheets/d/") {
         return Err("Отклонена ссылка: выберите таблицу Google Sheets.".to_string());
@@ -886,7 +903,7 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![get_browser_bridge_setup, open_browser_extension_folder, register_browser_bridge, agent_api, start_agent, stop_agent, get_dashboard,
-            request_browser_audit, cancel_browser_audit, remove_shared_browser_tab, create_task, cancel_task, decide_permission, get_ai_status, chat_ai, start_local_ai, get_setup_status, local_ai_engine, open_search_source, get_knowledge, knowledge_action, get_skills, skill_action, suggest_skill, install_sherlock, get_google_sheets_status, connect_google_sheets, read_google_sheet, analyze_active_inventa, check_first_inventa_order, check_inventa_order_batch, reset_inventa_order_batch, disconnect_google_sheets, preview_order, preview_order_batch,
+            request_browser_audit, cancel_browser_audit, remove_shared_browser_tab, create_task, cancel_task, decide_permission, get_ai_status, chat_ai, start_local_ai, get_setup_status, local_ai_engine, open_search_source, get_knowledge, knowledge_action, get_skills, skill_action, suggest_skill, install_sherlock, get_google_sheets_status, connect_google_sheets, read_google_sheet, analyze_active_inventa, preview_inventory_lookup, check_first_inventa_order, check_inventa_order_batch, reset_inventa_order_batch, disconnect_google_sheets, preview_order, preview_order_batch,
             extras::comfort_status, extras::set_autostart, extras::notify, extras::show_main_window, extras::hide_quick_window, extras::check_update, extras::install_update, extras::ui_alive])
         .build(tauri::generate_context!())
         .expect("error while running Malenia")

@@ -335,6 +335,30 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                     self._send(422, {"error": code})
                 return
 
+            if parsed.path == "/v1/integrations/google-sheets/preview-inventory-lookup":
+                payload = self._read_json(4096)
+                if payload is None:
+                    return
+                if (set(payload) - {"spreadsheet_url", "search_url", "tracker_url", "after_row", "inventory_year"}
+                        or not isinstance(payload.get("spreadsheet_url"), str)):
+                    self._send(422, {"error": "invalid_inventory_lookup"})
+                    return
+                tabs = {item["url"] for item in store.list_browser_tabs(20)}
+                if any(not isinstance(payload.get(key), str) or payload[key] not in tabs
+                       for key in ("search_url", "tracker_url")):
+                    self._send(422, {"error": "share_search_tabs_first"})
+                    return
+                try:
+                    source = sheets.read_active_sheet(payload["spreadsheet_url"])
+                    from .inventory_lookup import inventory_lookup
+                    preview = inventory_lookup(source, payload["search_url"], payload["tracker_url"],
+                        payload.get("after_row", 0), services.browser, confirmed_year=payload.get("inventory_year"))
+                    self._send(200, {"preview": preview})
+                except (GoogleSheetsError, ValueError) as error:
+                    code = error.code if isinstance(error, GoogleSheetsError) else str(error)
+                    self._send(422, {"error": code})
+                return
+
             if parsed.path == "/v1/integrations/google-sheets/reset-order-batch":
                 payload = self._read_json(4096)
                 if payload is None:

@@ -2,7 +2,7 @@ name: Desktop checks
 
 on:
   push:
-    branches: ["main", "feat/**"]
+    branches: ["main", "feat/**", "codex/malenia-inventory-product-lookup"]
   pull_request:
     branches: ["main"]
 
@@ -45,6 +45,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/verify-work-tabs.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify read-only inventory searches in the browser DOM
+        shell: pwsh
+        run: |
+          $env:NODE_PATH = "$env:RUNNER_TEMP/malenia-dom/node_modules"
+          node scripts/verify-direct-asgard-preview.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/verify-inventory-tracker.cjs
       - name: Test DataLens empty results with real React controls
         shell: pwsh
         run: |

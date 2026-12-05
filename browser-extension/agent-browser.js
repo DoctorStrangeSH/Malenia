@@ -68,7 +68,8 @@ const MaleniaBrowser = (() => {
 
   // ---- functions injected into the page -------------------------------
   // A narrow snapshot for a Tracker issue, not a dump of comments or controls.
-  function trackerAnomalyInPage() {
+  function trackerAnomalyInPage(expected = null) {
+    if (expected !== null && location.href !== expected) return {error:"tracker_navigation_unconfirmed"};
     const url = new URL(location.href);
     const key = url.pathname.slice(1);
     if (url.protocol !== "https:" || !["st.yandex-team.ru","tracker.yandex-team.ru"].includes(url.hostname) ||
@@ -334,11 +335,117 @@ const MaleniaBrowser = (() => {
     } finally { try { await chrome.tabs.remove(tab.id); } catch {} }
   }
 
+  // Ordinary Tracker GET search only. Never submits a form or presses a button.
+  function trackerSearchInPage(stage, expectedUrl, order) {
+    if (location.href !== expectedUrl || !/^[0-9]{8,20}$/.test(order))
+      return {error:"tracker_navigation_unconfirmed"};
+    const clean = value => String(value || "").trim().replace(/\s+/g," ");
+    const visible = el => el.getClientRects().length > 0 && !el.closest('[hidden],[aria-hidden="true"]');
+    if (document.querySelector('input[type="password"]')) return {error:"login_required"};
+    const body = document.body?.innerText || "";
+    if (/доступ запрещ[её]н|нет доступа к странице|укажите обоснование/i.test(body))
+      return {error:"access_required"};
+    if (stage === "search") {
+      const fields = [...document.querySelectorAll('main form input,[role=main] form input')]
+        .filter(el => visible(el) && !el.disabled && !el.readOnly && ["text","search"].includes(el.type) &&
+          /^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(el.name) &&
+          /^(?:Поиск|Поиск задач|Поиск по задачам|Найти задачи|Поиск по тикетам|Search issues)$/i.test(
+            clean(el.getAttribute("aria-label") || el.labels?.[0]?.innerText || el.placeholder)));
+      if (fields.length !== 1) return {error:"tracker_search_form_unconfirmed"};
+      const {form,name} = fields[0];
+      if (!form || form.method !== "get" || form.closest('dialog,[role=dialog]') ||
+          [...form.elements].some(el => el !== fields[0] && el.name && el.value))
+        return {error:"tracker_search_form_unconfirmed"};
+      const action = new URL(form.action,location.href);
+      if (action.origin !== location.origin || !/^\/(issues|search)\/?$/.test(action.pathname) ||
+          action.search || action.hash || action.username || action.password)
+        return {error:"tracker_search_form_unconfirmed"};
+      action.searchParams.set(name,order);
+      return {url:action.href, field:name};
+    }
+    const inputQuery = new URL(expectedUrl).searchParams;
+    if ([...inputQuery].length !== 1 || [...inputQuery][0][1] !== order)
+      return {error:"tracker_results_unconfirmed"};
+    const mains = [...document.querySelectorAll("main,[role=main]")].filter(visible);
+    if (mains.length !== 1) return {error:"tracker_results_unconfirmed"};
+    const main = mains[0], lines = (main.innerText || "").split(/\r?\n/).map(clean);
+    const count = lines.filter(line => /^(?:Найдено|Всего)(?: задач)?\s*:\s*[0-9]{1,6}$/i.test(line));
+    const echoed = lines.filter(line => /^(?:Запрос|Поиск по заказу)\s*:/i.test(line));
+    if (lines.filter(line => /^Результаты поиска$/i.test(line)).length !== 1 ||
+        count.length !== 1 || echoed.length !== 1 || echoed[0].split(":").at(-1).trim() !== order ||
+        [...main.querySelectorAll('[aria-busy="true"],a[rel="next"],button,a')]
+          .some(el => visible(el) && (el.getAttribute("aria-busy") === "true" || el.rel === "next" ||
+            /^(?:ещ[её]|показать ещ[её]|загрузить ещ[её]|далее|следующая страница|next)$/i.test(
+              clean(el.getAttribute("aria-label") || el.innerText)))))
+      return {error:"tracker_results_unconfirmed"};
+    const total = Number(count[0].split(":").at(-1));
+    if (total > 50) return {error:"tracker_candidate_limit"};
+    const seen = new Set();
+    for (const link of main.querySelectorAll("a[href]")) {
+      if (!visible(link)) continue;
+      const key = clean(link.innerText);
+      const target = new URL(link.href);
+      if (!/^[A-Z][A-Z0-9]+-[0-9]+$/.test(key) || target.pathname !== "/" + key) continue;
+      if (target.origin !== location.origin || target.username || target.password || target.search || target.hash)
+        return {error:"tracker_results_unconfirmed"};
+      seen.add(key);
+    }
+    if (seen.size !== total) return {error:"tracker_results_unconfirmed"};
+    const keys = [...seen].filter(key => /^(?:ANOMALIISC|BRAKSC)-[0-9]+$/.test(key)).sort();
+    return keys.length <= 5 ? {keys} : {error:"tracker_candidate_limit"};
+  }
+
+  async function lookupInventoryTracker(args) {
+    const {order} = args;
+    let url;
+    try { url = new URL(args.search_url); } catch { return {error:"invalid_tracker_search_url"}; }
+    if (typeof order !== "string" || !/^[0-9]{8,20}$/.test(order) ||
+        !["https://st.yandex-team.ru","https://tracker.yandex-team.ru"].includes(url.origin) ||
+        !/^\/(issues|search)\/?$/.test(url.pathname) || url.username || url.password || url.search || url.hash)
+      return {error:"invalid_tracker_search_url"};
+    if (!await allowed(url.href)) return {error:"site_not_allowed"};
+    const tab = await chrome.tabs.create({url:url.href,active:false});
+    try {
+      const extract = async (href, func, args) => {
+        const ready = await waitLoad(tab.id,7000);
+        if (ready.status !== "complete" || ready.url !== href) return {error:"tracker_navigation_unconfirmed"};
+        if (!await allowed(ready.url)) return {error:"site_not_allowed"};
+        const [frame] = await chrome.scripting.executeScript({target:{tabId:tab.id},func,args});
+        return frame?.result || {error:"tracker_cards_incomplete"};
+      };
+      const search = await extract(url.href,trackerSearchInPage,["search",url.href,order]);
+      if (search.error) return search;
+      const next = new URL(search.url);
+      if (next.origin !== url.origin || !/^\/(issues|search)\/?$/.test(next.pathname) ||
+          next.username || next.password || next.hash || [...next.searchParams].length !== 1 ||
+          next.searchParams.get(search.field) !== order) return {error:"tracker_navigation_unconfirmed"};
+      await chrome.tabs.update(tab.id,{url:next.href});
+      const result = await extract(next.href,trackerSearchInPage,["results",next.href,order]);
+      if (result.error) return result;
+      const keys = result.keys;
+      if (!Array.isArray(keys) || keys.length > 5 || new Set(keys).size !== keys.length ||
+          !keys.every(key=>/^(?:ANOMALIISC|BRAKSC)-[0-9]+$/.test(key)))
+        return {error:"tracker_results_unconfirmed"};
+      const cards = [];
+      for (const key of keys) {
+        const href = url.origin + "/" + key;
+        await chrome.tabs.update(tab.id,{url:href});
+        const card = await extract(href,trackerAnomalyInPage,[href]);
+        if (card.error || card.url !== href)
+          return {error:["access_required","login_required","site_not_allowed"].includes(card.error)
+            ? card.error : "tracker_cards_incomplete"};
+        cards.push(card);
+      }
+      return {order,keys,cards};
+    } finally { try { await chrome.tabs.remove(tab.id); } catch {} }
+  }
+
   async function perform(command) {
     try {
       const args = command.args || {};
       if (command.action === "read_shared") return await readShared(args);
       if (command.action === "lookup_direct_asgard") return await lookupDirectAsgard(args);
+      if (command.action === "lookup_inventory_tracker") return await lookupInventoryTracker(args);
       if (!["open","read","back","type","click"].includes(command.action)) return {error:"unknown_action"};
       if (command.action === "open") {
         const url = String(args.url || "");
