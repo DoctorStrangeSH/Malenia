@@ -43,7 +43,7 @@ async function fixture(kind){
  }
  const chrome={
   permissions:{async contains(){return kind!=="no-permission"}},
-  tabs:{async create({url,active}){assert.equal(active,false);load(url);return {id:21}},
+  tabs:{async create({url,active}){assert.equal(active,true);load(url);return {id:21}},
         async get(){return {id:21,status:"complete",url:dom.window.location.href}},
         async update(_,payload){load(payload.url)},async remove(){closed++}},
   scripting:{async executeScript({func,args}){dom.window.args=args;return [{result:dom.window.eval("("+func.toString()+")(...args)")}]}}

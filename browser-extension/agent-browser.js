@@ -325,16 +325,33 @@ const MaleniaBrowser = (() => {
       !el.closest('footer,dialog,[role="dialog"]') && clean(el.innerText || el.textContent) === "Заказы";
     const inputs = () => [...document.querySelectorAll("input")].filter(el=>visible(el) &&
       !el.disabled && !el.readOnly && ["text","search","number","tel","email"].includes(el.type));
-    const fieldLabels=el=>[el.placeholder,el.getAttribute("aria-label"),
-      ...[...(el.labels || [])].map(x=>x.innerText || x.textContent),
-      ...(el.getAttribute("aria-labelledby") || "").split(/\s+/)
-         .filter(Boolean).map(id=>document.getElementById(id)?.textContent)].map(clean).filter(Boolean);
+    const normalizeCaption=value=>clean(value).replace(/[\s:*＊]+$/g,"").toLowerCase();
+    const searchable = inputs();
+    const fieldLabels=el=>{
+      const captions=[el.placeholder,el.getAttribute("aria-label"),
+        ...[...(el.labels || [])].map(x=>x.innerText || x.textContent),
+        ...(el.getAttribute("aria-labelledby") || "").split(/\s+/)
+           .filter(Boolean).map(id=>document.getElementById(id)?.textContent)];
+      for(let owner=el.parentElement,i=0;owner && i<6;owner=owner.parentElement,i++){
+        if(searchable.filter(x=>owner.contains(x)).length!==1)break;
+        for(const node of owner.querySelectorAll("label,span,div,p")){
+          if(!visible(node)||node.contains(el)||node.closest('button,[role="button"],[role="tooltip"]'))continue;
+          const linked=node.getAttribute("for");
+          if(linked && linked!==el.id)continue;
+          const caption=normalizeCaption(node.innerText || node.textContent);
+          if(["заказ","номер заказа","id заказа","возврат","телефон","email","uid"].includes(caption))
+            captions.push(caption);
+        }
+      }
+      return captions.map(normalizeCaption).filter(Boolean);
+    };
     const exact = () => inputs().filter(el => fieldLabels(el).some(name=>/^(Заказ|Номер заказа|ID заказа)$/i.test(name)));
     const expected=["Возврат","Телефон","Email","UID"];
     const findOrders = () => exact().flatMap(field=>{
       for(let region=field.parentElement;region && region!==document.body;region=region.parentElement){
         const members=inputs().filter(x=>region.contains(x));
-        if(expected.every(name=>members.filter(el=>fieldLabels(el).some(x=>x.toLowerCase()===name.toLowerCase())).length===1)){
+        const neighbors=expected.map(name=>members.filter(el=>el!==field&&fieldLabels(el).includes(name.toLowerCase())));
+        if(neighbors.every(matches=>matches.length===1)&&new Set(neighbors.map(matches=>matches[0])).size===expected.length){
           return [{field,region}];
         }
         // Never combine filters across independently rendered search panels.
@@ -367,8 +384,9 @@ const MaleniaBrowser = (() => {
       return {switched:true};
     }
     const scoped=findOrders();
-    if(scoped.length!==1)return {error:scoped.length || !exact().length ?
-      "asgard_order_field_unconfirmed":"asgard_search_section_unconfirmed"};
+    if(scoped.length>1)return {error:"asgard_order_field_ambiguous"};
+    if(!scoped.length)return {error:exact().length?"asgard_search_section_unconfirmed":"asgard_order_field_missing"};
+    if(stage==="probe_orders")return {ready:true};
     const {field,region}=scoped[0];
     if(field.type==="number"&&order.startsWith("0"))return {error:"asgard_search_section_unconfirmed"};
     if(inputs().some(el=>region.contains(el)&&el.value))
@@ -414,7 +432,8 @@ const MaleniaBrowser = (() => {
         url.origin !== "https://asgard.market.yandex-team.ru" || url.username || url.password || url.search || url.hash)
       return {error:"invalid_asgard_search_url"};
     if (!await allowed(url.href)) return {error:"site_not_allowed"};
-    const tab = await chrome.tabs.create({url:url.href,active:false});
+    // Follow the status workflow: Asgard may hydrate its controls only in the selected tab.
+    const tab = await chrome.tabs.create({url:url.href,active:true});
     try {
       const stage = async (label, href) => {
         const loaded = await waitLoad(tab.id,8000);
@@ -440,9 +459,20 @@ const MaleniaBrowser = (() => {
             func:asgardSearchControls,args:[label,href,order]});
           return frame?.result || {error:"page_unreadable"};
         };
-        await waitLoad(tab.id,8000);
-        let acted = await controls("submit",url.href);
-        if (["asgard_order_field_unconfirmed","asgard_search_section_unconfirmed"].includes(acted.error)) {
+        const missing=["asgard_order_field_missing","asgard_search_section_unconfirmed"];
+        const probeForm=async(href)=>{
+          let probe;
+          for(let i=0;i<4;i++){
+            probe=await controls("probe_orders",href);
+            if(!missing.includes(probe.error))return probe;
+            if(i<3)await sleep(350);
+          }
+          return probe;
+        };
+        if(root)await waitLoad(tab.id,8000);
+        const first=await probeForm(url.href);
+        let acted=first.ready ? await controls("submit",url.href) : first;
+        if (missing.includes(acted.error)) {
           const switched=await controls("select_orders",url.href);
           if(switched.error)return switched.error==="asgard_search_form_unconfirmed"?acted:switched;
           if(switched.navigate){
@@ -464,7 +494,8 @@ const MaleniaBrowser = (() => {
             return await stage("card",result.url);
           }
           if(search.error!=="asgard_search_form_unconfirmed")return search;
-          acted=await controls("submit",live.href);
+          const next=await probeForm(live.href);
+          acted=next.ready?await controls("submit",live.href):next;
         }
         if(!acted.submitted)return acted;
         const until=Date.now()+10000;

@@ -46,7 +46,7 @@ def _lookup_asgard(source, row_number, search_url, browser, *, confirmed_year=No
                                             "asgard_navigation_unconfirmed", "extension_not_connected",
                                             "browser_timeout", "unknown_action",
                                             "asgard_shared_tab_required", "asgard_shared_tab_changed",
-                                            "asgard_order_field_unconfirmed", "asgard_search_section_unconfirmed",
+                                            "asgard_order_field_unconfirmed", "asgard_order_field_missing", "asgard_order_field_ambiguous", "asgard_search_section_unconfirmed",
                                             "asgard_search_filters_present", "asgard_search_control_ambiguous"}:
         return done({**base, "outcome": error}, row)
     body = result.get("text")

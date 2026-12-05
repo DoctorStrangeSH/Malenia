@@ -14,6 +14,8 @@ const labels:Record<string,string>={
   asgard_search_form_unconfirmed:"Не распознала форму поиска Asgard. Это не означает, что заказа нет.",
   asgard_shared_tab_required:"Подключи открытую вкладку Asgard через «Поиск и сверка товара». Разрешение действует 15 минут.",
   asgard_shared_tab_changed:"Подключённая вкладка Asgard закрылась или изменилась. Открой «Заказы» и подключи эту вкладку заново.",
+  asgard_order_field_missing:"На странице Asgard не найдено поле «Заказ».",
+  asgard_order_field_ambiguous:"В Asgard найдено несколько подходящих полей «Заказ». Поиск не запускала.",
   asgard_order_field_unconfirmed:"На открытой вкладке не удалось однозначно определить поле «Заказ».",
   asgard_search_section_unconfirmed:"Поле «Заказ» видно, но соседние поля не подтверждают раздел поиска заказов.",
   asgard_search_filters_present:"В поиске Asgard уже заполнены поля. Маления их не меняет.",

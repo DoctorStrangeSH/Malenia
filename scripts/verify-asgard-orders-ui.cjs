@@ -9,6 +9,7 @@ const logistic='<section><h2>Логистические заказы</h2><input 
 const ordinary='<input placeholder="Заказ"><input placeholder="Возврат"><input placeholder="Телефон" type="tel"><input placeholder="Email" type="email"><input placeholder="UID"><button aria-haspopup="menu">Дополнительно</button>';
 async function fixture(kind){
  let dom,calls=[],close=0;
+ let deferred=0;
  const paint=page=>{
    const d=dom.window.document;
    d.body.innerHTML='<main><h1>Поиск</h1>'+menu+(page==="returns"?'<section><input placeholder="Внешний ID заказа"><input placeholder="Штрихкод коробки"><button>Найти</button></section>':
@@ -18,8 +19,14 @@ async function fixture(kind){
        kind==="enter"?'<button aria-label="Неизвестный значок"></button>':
        kind==="icon"?'<button><svg data-icon="search"></svg></button>':'<button aria-label="Поиск"></button>')
      +'</section>')+(kind==='parallel-section'?logistic:'')+'</main>';
+   if(kind==="composite")for(const input of d.querySelectorAll("input")) {
+      const field=d.createElement("div");
+      const caption=d.createElement("span");
+      caption.textContent=input.placeholder+' :';
+      input.before(field);field.append(caption,input);
+   }
    d.querySelector("nav button").onclick=()=>{calls.push("orders");paint("orders");};
-   for(const input of d.querySelectorAll("input"))input.addEventListener("input",()=>calls.push(input.placeholder));
+   for(const input of d.querySelectorAll("input"))input.addEventListener("input",()=>calls.push(input.dataset.fixtureCaption||input.placeholder));
    const field=d.querySelector('input[placeholder="Заказ"]');
    const find=()=>{
       assert.equal(field.value,order);
@@ -30,22 +37,25 @@ async function fixture(kind){
       if(submit)submit.onclick=()=>calls.push("denied click");
    };
    d.querySelector('button[aria-label="Поиск"],button:has(svg)')?.addEventListener("click",find);
+   if(kind==="composite")for(const field of d.querySelectorAll("input")){
+     field.dataset.fixtureCaption=field.placeholder; field.removeAttribute("placeholder");
+   }
    if(kind==="enter"){field.onkeydown=e=>{if(e.key==="Enter")find()};}
    if(kind==="denied-before")d.body.insertAdjacentHTML("beforeend",'<div role="dialog">Доступ запрещён<button>Отправить</button></div>');
  };
  const chrome={
   permissions:{async contains(){return kind!=="permission"}},
   tabs:{async create({url,active}){
-    assert.equal(active,false);
+    assert.equal(active,true);
     dom=new JSDOM("<body></body>",{url,runScripts:"outside-only"});
     Object.defineProperty(dom.window.HTMLElement.prototype,"innerText",{get(){return this.textContent}});
     dom.window.HTMLElement.prototype.getClientRects=function(){return [{}]};
-    paint(kind==="switch"?"returns":"orders");
+    if(kind!=="late-hydration")paint(kind==="switch"?"returns":"orders");
     return {id:21};
    },
    async get(){return {id:21,status:"complete",url:dom.window.location.href}},
    async update(){throw Error("No guessed navigation")},async remove(){close++}},
-  scripting:{async executeScript({func,args}){dom.window.args=args;return [{result:await dom.window.eval("("+func.toString()+")(...args)")}]}}
+  scripting:{async executeScript({func,args}){if(kind==="late-hydration"&&args[0]==="probe_orders"&&++deferred===3)paint("orders");dom.window.args=args;return [{result:await dom.window.eval("("+func.toString()+")(...args)")}]}}
  };
  const ctx={URL,chrome,module:{exports:{}},setTimeout:(fn)=>setTimeout(fn,1),Date};
  vm.createContext(ctx);vm.runInContext(code,ctx);
@@ -55,17 +65,17 @@ async function fixture(kind){
  }finally{dom?.window.close()}
 }
 (async()=>{
- for(const kind of ["plain","plain-non-root","switch","icon","enter","denied-after","parallel-section"]){
+ for(const kind of ["plain","plain-non-root","switch","icon","enter","denied-after","parallel-section","composite","late-hydration"]){
   const r=await fixture(kind);
   assert.deepEqual(r.calls,[...(kind==="switch"?["orders"]:[]),"Заказ","search"],kind);
   assert.equal(r.close,1);
   if(kind==="denied-after")assert.equal(r.result.error,"access_required");
   else {assert.match(r.result.text,/Тестовый товар/);assert.doesNotMatch(r.result.text,/Скрыто/);}
  }
- for(const [kind,error] of Object.entries({"occupied":"asgard_search_filters_present","duplicate-field":"asgard_order_field_unconfirmed","ambiguous-button":"asgard_search_control_ambiguous","denied-before":"access_required","permission":"site_not_allowed"})){
+ for(const [kind,error] of Object.entries({"occupied":"asgard_search_filters_present","duplicate-field":"asgard_order_field_ambiguous","ambiguous-button":"asgard_search_control_ambiguous","denied-before":"access_required","permission":"site_not_allowed"})){
   const r=await fixture(kind);
   assert.deepEqual(r.calls,[],kind);
   assert.equal(r.result.error,error,kind);
  }
- console.log("12 Asgard UI cases passed: Orders tab, exact input, search button and Enter, never interact with access prompts.");
+ console.log("14 Asgard UI cases passed: Orders tab, exact input, search button and Enter, never interact with access prompts.");
 })().catch(err=>{console.error(err);process.exitCode=1;});
