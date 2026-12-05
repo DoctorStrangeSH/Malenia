@@ -842,3 +842,19 @@ details.card[open]>summary{margin-bottom:14px}
 .task-checkpoint button{padding:5px 9px;border-radius:6px}
 
 .inventory-lookup{display:grid;grid-template-columns:minmax(0,1fr);align-items:stretch;min-width:0}.inventory-lookup>p,.inventory-lookup [role="status"]>p{margin:0}.inventory-lookup select{width:100%;min-width:0}.inventory-lookup .google-actions{flex-wrap:wrap}
+
+/* Workbench: separate the two real operations from optional chat and setup. */
+.inventory-status-actions,.inventory-section-heading,.inventory-source-fields{display:grid;gap:8px;min-width:0}
+.inventory-section-heading strong{font-size:15px;color:#edf3ef}
+.inventory-section-heading small{margin:0;color:#aebfb9}
+.inventory-source-chips{display:flex;flex-wrap:wrap;gap:6px}
+.inventory-source-chips span{font-size:12px;padding:4px 9px;border:1px solid #50605c;border-radius:20px;color:#d9caa4}
+.inventory-source-chips span[data-ready="true"]{color:#c1e2d3}
+.inventory-details{min-width:0;padding:10px 12px;border:1px solid #435651;border-radius:10px;background:#172422}
+.inventory-details summary{cursor:pointer;color:#d2e0db;font-size:13px;font-weight:600}
+.inventory-details[open] .inventory-source-fields{margin-top:12px}
+.inventory-details p{color:#aebfb9;font-size:13px}
+.inventory-run-note,.inventory-result{border-radius:10px;background:#14221f;padding:12px;min-width:0}
+.inventory-result{display:grid;gap:8px}
+.inventory-run-note progress{width:3.5rem;vertical-align:middle}
+@media(max-width:850px){.inventory-details,.inventory-result{padding:10px}.inventory-source-fields select{min-width:0}}

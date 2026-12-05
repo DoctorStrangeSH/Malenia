@@ -67,22 +67,38 @@ export default function App(){
   const [editingProject,setEditingProject]=useState<Project|null|undefined>(undefined);
   const loadProjects=useCallback(async()=>{try{setProjects((await api<{projects:Project[]}>("GET","/v1/assistant/projects"))?.projects??[]);}catch{/* agent starting */}},[]);
   const [autoPrompt,setAutoPrompt]=useState<{id:number;text:string}|null>(null);
-  /** Hand a work task to Malenia: new chat in the "Инвентаризация" project, sent right away. */
+  const launchingWorkChat=useRef(false);
+  const [workLaunchError,setWorkLaunchError]=useState("");
+  /** Only send a work prompt with loaded instructions and a bounded project. */
   const askMalenia=useCallback(async(text:string)=>{
-    // Work tasks rely on the user's instructions: without the knowledge base Malenia would only guess.
+    if(launchingWorkChat.current)return;
+    launchingWorkChat.current=true;
+    setWorkLaunchError("");
     try{
       const kb=await api<{documents:number}>("GET","/v1/assistant/kb");
-      if(kb&&!kb.documents){setPage("vault");setNotice("Сначала подключите базу знаний — там ваши инструкции. Укажите репозиторий и токен и нажмите «Сохранить и синхронизировать».");return;}
-    }catch{/* agent starting: continue */}
-    let project:Project|undefined;
+      if(!kb||!Number.isInteger(kb.documents)||kb.documents<0)throw Error("knowledge_unavailable");
+      if(kb.documents===0){
+        setPage("vault");setNotice("Сначала подключите и синхронизируйте базу знаний. Рабочая задача не отправлена.");launchingWorkChat.current=false;return;
+      }
+    }catch{
+      setWorkLaunchError("Не удалось проверить базу знаний. Проверь подключение локального агента. Рабочая задача не отправлена.");
+      launchingWorkChat.current=false;return;
+    }
     try{
-      const list=(await api<{projects:Project[]}>("GET","/v1/assistant/projects"))?.projects??[];
-      project=list.find(p=>p.name==="Инвентаризация")??(await api<{project:Project}>("POST","/v1/assistant/projects",{name:"Инвентаризация",
-        instructions:"Работа с листами ИНВента: статусы и наименования. Опирайся на инструкции из базы знаний, сама смотри DataLens и Asgard через браузер, объясняй выводы, а в таблицу пиши только после моего подтверждения.",
-        kb_scope:"05-Операционные-инструкции"}))?.project;
+      const scope="05-Операционные-инструкции";
+      const result=await api<{projects:Project[]}>("GET","/v1/assistant/projects");
+      if(!Array.isArray(result?.projects))throw Error("project_unavailable");
+      const matching=result.projects.filter(p=>p.name==="Инвентаризация");
+      if(matching.length>1)throw Error("project_ambiguous");
+      const project=matching[0]??(await api<{project:Project}>("POST","/v1/assistant/projects",{name:"Инвентаризация",
+        instructions:"Работа с листами инвентаризации: статусы и наименования. Опирайся на рабочие инструкции, показывай подтверждённые результаты, а изменения готовь на проверку.",
+        kb_scope:scope}))?.project;
+      if(!project?.id||project.kb_scope?.replace(/\/+$/,"")!==scope)throw Error("project_scope_unconfirmed");
       void loadProjects();
-    }catch{/* chat works without a project */}
-    setActiveProject(project?.id??null);setConversationId(null);setPage("ai");setAutoPrompt({id:Date.now(),text});
+      setActiveProject(project.id);setConversationId(null);setPage("ai");setAutoPrompt({id:Date.now(),text});
+    }catch{
+      setWorkLaunchError("Не удалось подтвердить проект «Инвентаризация» и его папку инструкций. Рабочая задача не отправлена.");
+    }finally{launchingWorkChat.current=false;}
   },[loadProjects]);
   // Check for a new version shortly after start (quietly, no errors shown).
   useEffect(()=>{const id=window.setTimeout(()=>{invoke<UpdateInfo>("check_update").then(info=>{if(info?.available)setUpdate(info);}).catch(()=>undefined);},8000);return()=>window.clearTimeout(id);},[]);
@@ -92,7 +108,7 @@ export default function App(){
   useEffect(()=>{const onKey=(event:KeyboardEvent)=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==="n"){event.preventDefault();setConversationId(null);setPage("ai");}};window.addEventListener("keydown",onKey);return()=>window.removeEventListener("keydown",onKey);},[]);
   // Tell the user when a long inventory check ends while they are in another program.
   const lastPhase=useRef(runState.phase);
-  useEffect(()=>{if(lastPhase.current!==runState.phase){if(runState.phase==="completed"&&lastPhase.current!=="idle"&&inventaMode()==="ai"&&selectedSheet)void askMalenia(statusTask(selectedSheet));if(runState.phase==="completed")void invoke("notify",{title:"Инвентаризация завершена",body:runState.message}).catch(()=>undefined);if(runState.phase==="error")void invoke("notify",{title:"Инвентаризация остановилась",body:runState.message}).catch(()=>undefined);lastPhase.current=runState.phase;}},[runState]);
+  useEffect(()=>{if(lastPhase.current!==runState.phase){if(runState.phase==="completed")void invoke("notify",{title:"Инвентаризация завершена",body:runState.message}).catch(()=>undefined);if(runState.phase==="error")void invoke("notify",{title:"Инвентаризация остановилась",body:runState.message}).catch(()=>undefined);lastPhase.current=runState.phase;}},[runState]);
   const loadConversations=useCallback(async()=>{try{setConversations((await api<{conversations:Conversation[]}>("GET","/v1/assistant/conversations")).conversations);}catch{/* agent starting */}},[]);
   useEffect(()=>{if(connected){void loadConversations();void loadProjects();}},[connected,loadConversations,loadProjects]);
   const loadConversationsRef=useRef(loadConversations);loadConversationsRef.current=loadConversations;
@@ -154,6 +170,7 @@ export default function App(){
         {["sources","orders"].includes(page)?<button className="tool-back" onClick={()=>setPage("tools")}>← Все инструменты</button>:null}
         {page==="tools"?<ToolCatalog onOpen={setPage}/>:null}
         {error&&<div className="alert error"><X size={15}/>{error}<button onClick={()=>setError("")}><X size={14}/></button></div>}
+        {page==="sources"&&workLaunchError?<div className="alert error" role="alert"><X size={15}/>{workLaunchError}<button aria-label="Скрыть ошибку" onClick={()=>setWorkLaunchError("")}><X size={14}/></button></div>:null}
         {notice&&<div className="toast" role="status"><Check size={15}/>{notice}<button aria-label="Скрыть" onClick={()=>setNotice("")}><X size={14}/></button></div>}
 
         {page==="overview"&&<>
@@ -270,6 +287,7 @@ function BrowserPage({tabs,audit,job,connected,onRequested,onOpenSources}:{tabs:
 type GoogleSheetsStatus = {connected:boolean;status:string;error:string|null;client_id?:string};
 
 function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,connected,runState,runner,autoStart=0,onAutoStarted,onAskMalenia}:{onAskMalenia?:(text:string)=>void;autoStart?:number;onAutoStarted?:(started:boolean)=>void;mode:"work"|"connections";selectedSheet:string;onSelectSheet:(url:string)=>void;onOpenConnections:()=>void;tabs:BrowserTab[];connected:boolean;runState:RunState;runner:InventaRun}){
+  const [showAssistantReview,setShowAssistantReview]=useState(inventaMode()==="ai");
   const [clarifiedYear,setClarifiedYear]=useState("");
   const [sheetOptions,setSheetOptions]=useState<{url:string;title:string}[]>([]);
   const [loadingSheets,setLoadingSheets]=useState(false);
@@ -344,12 +362,12 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
   const autoStartDone=useRef(0);
   useEffect(()=>{
     if(!autoStart||mode!=="work"||autoStartDone.current===autoStart)return;
-    const ready=connected&&sheetsAuthorized&&!!sheetUrl&&!runBusy&&!needsYear&&!loadingSheets;
+    const ready=connected&&sheetsAuthorized&&!!sheetUrl&&!runBusy&&!busy&&!needsYear&&!loadingSheets;
     if(ready){autoStartDone.current=autoStart;void runner.start(sheetUrl,clarifiedDate);onAutoStarted?.(true);return;}
     const timer=window.setTimeout(()=>{if(autoStartDone.current!==autoStart){autoStartDone.current=autoStart;onAutoStarted?.(false);}},8000);
     return()=>window.clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[autoStart,connected,sheetsAuthorized,sheetUrl,runBusy,needsYear,loadingSheets]);
+  },[autoStart,connected,sheetsAuthorized,sheetUrl,runBusy,busy,needsYear,loadingSheets]);
   useEffect(()=>{
     if(!sheetUrl||!sheetsAuthorized||!connected)return;
     let cancelled=false;setLoadingSheets(true);
@@ -375,8 +393,7 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
     {sheetError?<p className="alert error" role="alert">{sheetError}</p>:null}
     {sheetNotice?<p className="alert success" role="status">{sheetNotice}</p>:null}
     {mode==="work"?<article className="panel inventa-workbench" aria-label="Инвентаризация">
-      <InventaMode/>
-      <div className="workbench-heading"><div><h2>Проверка листа</h2><p>Сначала DataLens, затем Asgard для остальных заказов.</p></div><span className={"workbench-status "+(runBusy?"working":"")}>{runBusy?"В процессе":runState.phase==="completed"?"Завершено":"Инвентаризация"}</span></div>
+      <div className="workbench-heading"><div><h2>Работа с листом</h2><p>Можно проверить статусы всего листа или отдельно сверить товар по одному заказу.</p></div><span className={"workbench-status "+(runBusy?"working":"")}>{runBusy?"В процессе":runState.phase==="completed"?"Завершено":"Инвентаризация"}</span></div>
       <label>Таблица и лист<select value={sheetUrl} disabled={runBusy||busy} onChange={e=>{onSelectSheet(e.target.value);setClarifiedYear("");}}>
         {!sheetTabs.length?<option value="">Передай вкладку инвентаризации через расширение</option>:null}
         {sheetTabs.filter(tab=>!sheetOptions.some(sheet=>sheet.url===tab.url)).map(tab=><option value={tab.url} key={tab.id}>{tab.title} · открытый лист</option>)}
@@ -398,18 +415,24 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
       {!sheetsAuthorized?<div className="work-empty"><Plug size={24}/><b>Подключите Google Sheets</b><p>Это нужно для чтения инвентаризации и сохранения результатов.</p><button className="secondary" onClick={onOpenConnections}>Настроить подключение <ArrowUpRight size={15}/></button></div>:!sheetUrl?<div className="work-empty"><Globe2 size={24}/><b>Передайте таблицу из браузера</b><p>Откройте инвентаризацию → расширение Малении → «Использовать эту вкладку».</p></div>:null}
       {needsYear?<label>Уточни только год для листа «{selectedTitle}»<input type="number" min="1900" max="9999" value={clarifiedYear} onChange={e=>setClarifiedYear(e.target.value)}/><small>День и месяц уже взяты из названия. В данных листа не нашлось однозначного года.</small></label>:null}
       {loadingSheets?<p role="status">Загружаю названия листов и дату…</p>:null}
+      <div className="inventory-status-actions"><div className="inventory-section-heading"><strong>Проверка статусов листа</strong><small>Сначала DataLens, затем Asgard. Эта проверка может обновлять статусы в выбранном листе.</small></div>
+      <InventaMode onMode={mode=>setShowAssistantReview(mode==="ai")} disabled={busy||runBusy}/>
       <div className="google-actions">
-        <button className="primary" disabled={!connected||!sheetsAuthorized||!sheetUrl||loadingSheets||runBusy||(needsYear&&!clarifiedDate)} onClick={()=>void runner.start(sheetUrl,clarifiedDate)}><Play size={16}/>{runState.phase==="paused"||runState.phase==="error"?"Продолжить проверку":"Начать проверку"}</button>
+        <button className="primary" disabled={!connected||!sheetsAuthorized||!sheetUrl||loadingSheets||busy||runBusy||(needsYear&&!clarifiedDate)} onClick={()=>void runner.start(sheetUrl,clarifiedDate)}><Play size={16}/>{runState.phase==="paused"||runState.phase==="error"?"Продолжить проверку":"Начать проверку"}</button>
         
-        <button className="secondary malenia-task" disabled={!connected||!sheetUrl||runBusy} title="Маления сама разберёт строки по вашим инструкциям и спросит перед записью" onClick={()=>onAskMalenia?.(statusTask(sheetUrl,selectedTitle))}><Sparkles size={15}/>Статусы с Маленией</button>
-        <button className="secondary malenia-task" disabled={!connected||!sheetUrl} title="Маления определит наименования товаров по инструкции и спросит перед записью" onClick={()=>onAskMalenia?.(namingTask(sheetUrl,selectedTitle))}><Sparkles size={15}/>Наименования с Маленией</button>
         {runBusy?<button className="secondary" disabled={runState.phase==="pausing"} onClick={()=>runner.pause()}>{runState.phase==="pausing"?"Ставим на паузу…":"Приостановить"}</button>:null}
         
+      </div>
       </div>
       <div className={"inventa-progress phase-"+runState.phase} role="status" aria-live="polite"><b>{runState.phase==="error"?"Проверка остановлена":runState.phase==="pausing"?"Останавливаю поиск":runState.phase==="paused"?"Проверка на паузе":runState.phase==="completed"?"Проверка завершена":runState.total?`${runState.processed} из ${runState.total} заказов проверено`:runBusy?"Подготавливаю проверку":!sheetsAuthorized?"Нужно подключить Google":!sheetUrl?"Передайте таблицу из браузера":"Готова начать"}</b><p>{runState.message}</p>
         {runState.total>0?<progress aria-label="Прогресс разбора" max={runState.total} value={runState.processed}/>:null}
       </div>
-      <div className="settings-links"><button className="secondary" disabled={!connected||!sheetsAuthorized||!sheetUrl||loadingSheets||runBusy||(needsYear&&!clarifiedDate)} onClick={()=>{if(window.confirm("Начать проверку выбранного листа заново? Сохранённая позиция будет сброшена."))void runner.restart(sheetUrl,clarifiedDate);}}>Начать заново</button></div>
+      {showAssistantReview&&runState.phase==="completed"&&runState.source===sheetUrl?<div className="google-actions"><button className="secondary" disabled={busy||loadingSheets||!connected} onClick={()=>onAskMalenia?.(statusTask(sheetUrl,selectedTitle))}><Sparkles size={15}/>Разобрать спорные строки в чате</button></div>:null}
+      <div className="settings-links"><button className="secondary" disabled={!connected||!sheetsAuthorized||!sheetUrl||loadingSheets||busy||runBusy||(needsYear&&!clarifiedDate)} onClick={()=>{if(window.confirm("Начать проверку выбранного листа заново? Сохранённая позиция будет сброшена."))void runner.restart(sheetUrl,clarifiedDate);}}>Начать заново</button></div>
+      <details className="inventory-details"><summary>Обсудить задачу в чате</summary><p>Открывает отдельный рабочий чат по инструкциям. Не запускает проверку листа автоматически с этой кнопки.</p><div className="google-actions">
+        <button className="secondary malenia-task" disabled={!connected||!sheetUrl||busy||runBusy||loadingSheets} title="Маления сама разберёт строки по вашим инструкциям и спросит перед записью" onClick={()=>onAskMalenia?.(statusTask(sheetUrl,selectedTitle))}><Sparkles size={15}/>Статусы с Маленией</button>
+        <button className="secondary malenia-task" disabled={!connected||!sheetUrl||busy||runBusy||loadingSheets} title="Маления определит наименования товаров по инструкции и спросит перед записью" onClick={()=>onAskMalenia?.(namingTask(sheetUrl,selectedTitle))}><Sparkles size={15}/>Наименования с Маленией</button>
+      </div></details>
     </article>:null}
     {mode==="connections"?<div className="source-settings">
     <div className="service-list">
@@ -481,12 +504,12 @@ function Setting({icon,title,text,value,action}:{icon:ReactNode;title:string;tex
 // ---- "Маления думает": rules for the obvious, Malenia for the rest ----
 type InventaModeValue="ai"|"rules";
 function inventaMode():InventaModeValue{try{return localStorage.getItem("malenia:inventa-mode")==="rules"?"rules":"ai";}catch{return "ai";}}
-function InventaMode(){
+function InventaMode({onMode,disabled}:{onMode:(mode:InventaModeValue)=>void;disabled:boolean}){
   const [mode,setMode]=useState<InventaModeValue>(inventaMode);
-  const choose=(value:InventaModeValue)=>{setMode(value);try{localStorage.setItem("malenia:inventa-mode",value);}catch{/* not saved */}};
+  const choose=(value:InventaModeValue)=>{setMode(value);onMode(value);try{localStorage.setItem("malenia:inventa-mode",value);}catch{/* not saved */}};
   return <div className="inventa-mode" role="radiogroup" aria-label="Режим разбора">
-    <button role="radio" aria-checked={mode==="ai"} className={mode==="ai"?"on":""} onClick={()=>choose("ai")}><Sparkles size={16}/><span><b>Правила + Маления</b><small>Очевидное — по правилам за секунды. Остальное Маления разберёт сама по вашей инструкции и спросит перед записью.</small></span></button>
-    <button role="radio" aria-checked={mode==="rules"} className={mode==="rules"?"on":""} onClick={()=>choose("rules")}><ListTodo size={16}/><span><b>Только правила</b><small>Быстро и строго. Спорные строки остаются вам.</small></span></button>
+    <button role="radio" disabled={disabled} aria-checked={mode==="ai"} className={mode==="ai"?"on":""} onClick={()=>choose("ai")}><Sparkles size={16}/><span><b>Правила + Маления</b><small>После проверки можно разобрать спорные строки в рабочем чате.</small></span></button>
+    <button role="radio" disabled={disabled} aria-checked={mode==="rules"} className={mode==="rules"?"on":""} onClick={()=>choose("rules")}><ListTodo size={16}/><span><b>Только правила</b><small>Быстро и строго. Спорные строки остаются вам.</small></span></button>
   </div>;
 }
 function statusTask(url:string,title=""){
