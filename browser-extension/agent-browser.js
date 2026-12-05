@@ -253,12 +253,12 @@ const MaleniaBrowser = (() => {
       const fields = [...document.querySelectorAll("main form input, [role=main] form input")]
         .filter(el => visible(el) && !el.disabled && !el.readOnly && ["text","search","number"].includes(el.type)
           && /^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(el.name)
-          && /^(?:Заказы|Номер заказа|ID заказа)$/i.test(clean(el.getAttribute("aria-label") ||
+          && /^(?:Заказ|Заказы|Номер заказа|ID заказа)$/i.test(clean(el.getAttribute("aria-label") ||
             el.labels?.[0]?.innerText || el.placeholder)));
       if (fields.length !== 1) return {error:"asgard_search_form_unconfirmed"};
       const {form, name, type} = fields[0];
       if (!form || form.method !== "get" || (type === "number" && order.startsWith("0")) ||
-          form.closest('dialog,[role=dialog]') || [...form.elements].some(el=>el!==fields[0] && el.name))
+          form.closest('dialog,[role=dialog]') || [...form.elements].some(el=>el!==fields[0] && el.name && el.value))
         return {error:"asgard_search_form_unconfirmed"};
       const action = new URL(form.action,location.href);
       if (action.origin !== location.origin || action.pathname !== location.pathname || action.search || action.hash ||
@@ -266,7 +266,8 @@ const MaleniaBrowser = (() => {
       action.searchParams.set(name,order);
       return {url:action.href};
     }
-    if (stage === "result") {
+    if (stage === "result" && !body.split(/\r?\n/).some(line=>
+        /^(?:RU[ \t]+)?Заказ[ \t]+[0-9]{8,20}$/i.test(line.trim()))) {
       if (!body.split(/\r?\n/).some(line=>/^Заказы$/i.test(clean(line))))
         return {error:"asgard_results_unconfirmed"};
       const candidates = [];
@@ -289,7 +290,7 @@ const MaleniaBrowser = (() => {
       }
       return candidates.length===1 ? {url:candidates[0]} : {error:"asgard_results_unconfirmed"};
     }
-    if (stage !== "card") return {error:"unknown_action"};
+    if (!["card","result"].includes(stage)) return {error:"unknown_action"};
     const lines = body.split(/\r?\n/).map(line=>line.trim());
     const headings = lines.filter(line=>/^(?:RU\s+)?Заказ\s+[0-9]{8,20}$/i.test(line));
     const at = lines.indexOf("Состав заказа"), end = lines.indexOf("Комментарии по заказу");
@@ -313,17 +314,21 @@ const MaleniaBrowser = (() => {
     try {
       const stage = async (label, href) => {
         const loaded = await waitLoad(tab.id,8000);
-        if (loaded.url !== href) return {error:"asgard_navigation_unconfirmed"};
+        const live = new URL(loaded.url);
+        const cardRedirect = label === "result" && loaded.url !== href && live.origin === url.origin &&
+          !live.username && !live.password && !live.search && !live.hash &&
+          /^\/(?:order|orders)\/[0-9]+\/?$/.test(live.pathname);
+        if (loaded.url !== href && !cardRedirect) return {error:"asgard_navigation_unconfirmed"};
         if (!await allowed(loaded.url)) return {error:"site_not_allowed"};
         const [frame] = await chrome.scripting.executeScript({target:{tabId:tab.id},
-          func:directAsgardInPage,args:[label,order,href]});
+          func:directAsgardInPage,args:[cardRedirect?"card":label,order,loaded.url]});
         return frame?.result || {error:"page_unreadable"};
       };
       const search = await stage("search",url.href);
       if (search.error) return search;
       await chrome.tabs.update(tab.id,{url:search.url});
       const result = await stage("result",search.url);
-      if (result.error) return result;
+      if (result.error || typeof result.text === "string") return result;
       await chrome.tabs.update(tab.id,{url:result.url});
       return await stage("card",result.url);
     } finally { try { await chrome.tabs.remove(tab.id); } catch {} }

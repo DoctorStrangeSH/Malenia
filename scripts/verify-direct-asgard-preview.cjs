@@ -4,11 +4,15 @@ const fs=require("node:fs");
 const vm=require("node:vm");
 const code=fs.readFileSync("browser-extension/agent-browser.js","utf8");
 const root="https://asgard.market.yandex-team.ru", order="00070000041";
-const input='<main><form method="get" action="/orders"><input type="search" aria-label="Номер заказа" name="order"></form></main>';
+const input='<main><form method="get" action="/orders"><input type="search" placeholder="Заказ" name="order"><input name="other" placeholder="Другое поле"></form></main>';
 async function fixture(kind){
  let dom,opens=[],closed=0;
  function load(url){
   opens.push(url);
+  if(["redirect","redirect-wrong","redirect-denied","redirect-foreign"].includes(kind)&&new URL(url).search){
+   assert.deepEqual([...new URL(url).searchParams],[["order",order]]);
+   url=(kind==="redirect-foreign"?"https://elsewhere.test":root)+"/order/4711";
+  }
   const page=new URL(url);
   let html, text="";
   if(kind==="blocked"){
@@ -21,11 +25,15 @@ async function fixture(kind){
    const row='<tr><td><a href="/order/4711">'+order+'</a></td></tr>';
    html='<main><table><thead><tr><th>Номер заказа</th></tr></thead><tbody>'+other+(kind==="wrong"?"":kind==="dup"?row+row:row)+'</tbody></table></main>';
    text="Заказы";
+   if(kind==="direct-view"){
+    html='<main></main>';
+    text="RU Заказ "+order+"\nСостав заказа\nТестовый товар\nSSKU: 70001\nКомментарии по заказу";
+   }
   }else{
    assert.equal(page.pathname,"/order/4711");
    html='<main></main>';
-   text="Личные поля не возвращаются\n"+(kind==="card-denial"?"Доступ запрещён":
-      "RU Заказ "+order+"\nСостав заказа\nТестовый товар\nSSKU: 70001\nКомментарии по заказу\nСкрытый комментарий");
+   text="Личные поля не возвращаются\n"+(["card-denial","redirect-denied"].includes(kind)?"Доступ запрещён":
+      "RU Заказ "+(kind==="redirect-wrong"?"00070000042":order)+"\nСостав заказа\nТестовый товар\nSSKU: 70001\nКомментарии по заказу\nСкрытый комментарий");
   }
   dom?.window.close();
   dom=new JSDOM(html,{url,runScripts:"outside-only"});
@@ -52,11 +60,18 @@ async function fixture(kind){
  assert.match(hit.result.text,/Тестовый товар/);
  assert.doesNotMatch(hit.result.text,/Скрытый комментарий|Личные поля/);
  assert.equal(hit.opens.length,3);assert.equal(hit.closed,1);
+ for(const kind of ["redirect","direct-view"]){
+  const got=await fixture(kind);
+  assert.match(got.result.text,/Тестовый товар/,kind);
+  assert.equal(got.opens.length,2,kind);
+ }
  for(const [kind,error,nav] of [["blocked","access_required",1],["post","asgard_search_form_unconfirmed",1],
   ["wrong","asgard_results_unconfirmed",2],["dup","asgard_results_unconfirmed",2],
-  ["card-denial","access_required",3],["no-permission","site_not_allowed",0]]){
+  ["card-denial","access_required",3],["no-permission","site_not_allowed",0],
+  ["redirect-wrong","asgard_order_unconfirmed",2],["redirect-denied","access_required",2],
+  ["redirect-foreign","asgard_navigation_unconfirmed",2]]){
    const got=await fixture(kind);
    assert.equal(got.result.error,error,kind);assert.equal(got.opens.length,nav,kind);
  }
- console.log("7 direct order DOM cases: exact ID, no permission, wrong or multiple matches, GET only, access denials.");
+ console.log("12 direct order DOM cases: exact ID, direct response or redirect, denial, wrong destination, GET only.");
 })().catch(err=>{console.error(err);process.exitCode=1;});
