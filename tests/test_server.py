@@ -140,24 +140,38 @@ class LocalApiTests(unittest.TestCase):
         self.assertEqual(self.api("/v1/integrations/google-sheets/check-first-order",
                                   {"spreadsheet_url": "https://docs.google.com/spreadsheets/d/" + "a"*24})[0], 409)
 
-    def test_batch_date_choice_reaches_browser_and_empty_sheet_is_not_complete(self):
-        path="/v1/integrations/google-sheets/check-order-batch"
-        payload={"spreadsheet_url":"https://docs.google.com/spreadsheets/d/"+"a"*24,
-                 "inventory_date":"2026-09-26"}
-        code,result=self.api(path,payload)
-        self.assertEqual(code,202)
-        job=self.store.claim_browser_audit()
-        self.assertEqual(job["inventory"]["rows"][0][1],"2026-09-26")
-        self.store.finish_browser_audit(job["job_id"],True)
-        self.google_sheets.read_active_sheet=lambda url: {
-            "spreadsheet_id":"a"*24,"sheet_title":"Пустой лист",
-            "values":[["Дата выгрузки","Id заказа","main_partner_code_original","Стоимость","Статус"]]}
-        code,result=self.api(path,payload)
-        self.assertEqual(code,422)
-        self.assertNotEqual(result["error"],"inventa_batch_complete")
-        code,result=self.api(path,{**payload,"inventory_date":"2026-02-30"})
-        self.assertEqual(code,422)
-        self.assertEqual(result["error"],"invalid_inventory_date")
+    def test_batch_year_is_revalidated_before_any_audit_job(self):
+        path = "/v1/integrations/google-sheets/check-order-batch"
+        payload = {"spreadsheet_url": "https://docs.google.com/spreadsheets/d/" + "a"*24 + "/edit?gid=123",
+                   "inventory_date": "2026-09-26"}
+        title = "26.09 (Архив)"
+        explicit = True
+        rows = [["Дата выгрузки", "Id заказа", "main_partner_code_original", "Стоимость", "Статус"],
+                ["", "TEST-1", "CARGO-1", 100, "В работе"]]
+        self.google_sheets.read_active_sheet = lambda url: {
+            "spreadsheet_id": "a"*24, "sheet_title": title, "gid_selected": explicit, "values": rows}
+
+        self.assertEqual(self.api(path, {**payload, "inventory_date": "2026-02-30"})[1]["error"], "invalid_inventory_date")
+        self.assertEqual(self.api(path, {**payload, "inventory_date": "2026-09-25"})[1]["error"], "inventory_year_conflict")
+        explicit = False
+        self.assertEqual(self.api(path, payload)[1]["error"], "inventory_year_conflict")
+        explicit = True
+        title = "26.09.2025"
+        self.assertEqual(self.api(path, payload)[1]["error"], "inventory_year_conflict")
+        title = "26.09 (Архив)"
+        rows[1][0] = "2025-09-26"
+        self.assertEqual(self.api(path, payload)[1]["error"], "inventory_year_conflict")
+        self.assertIsNone(self.store.claim_browser_audit())
+        rows[1][0] = ""
+        code, result = self.api(path, payload)
+        self.assertEqual(code, 202, result)
+        job = self.store.claim_browser_audit()
+        self.assertEqual(job["inventory"]["rows"][0], ["CARGO-1", "2026-09-26"])
+        self.store.finish_browser_audit(job["job_id"], True)
+        rows.pop()
+        code, result = self.api(path, payload)
+        self.assertEqual(code, 422)
+        self.assertNotEqual(result["error"], "inventa_batch_complete")
 
     def test_order_batch_audit_seeds_bounded_unique_orders_from_sheet(self):
         header = ["Дата", "Id заказа", "Грузоместо", "Стоимость", "Статус"]

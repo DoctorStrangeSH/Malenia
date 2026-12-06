@@ -1,3 +1,4 @@
+import {inventoryYearKey,readInventoryYear} from "./inventoryYear";
 import {InventoryLookup} from "./InventoryLookup";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {WorkspaceDialog} from "./WorkspaceDialog";
@@ -323,7 +324,7 @@ type GoogleSheetsStatus = {connected:boolean;status:string;error:string|null;cli
 
 function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,connected,runState,runner,autoStart=0,onAutoStarted,onAskMalenia}:{onAskMalenia?:(text:string)=>void;autoStart?:number;onAutoStarted?:(started:boolean)=>void;mode:"work"|"connections";selectedSheet:string;onSelectSheet:(url:string)=>void;onOpenConnections:()=>void;tabs:BrowserTab[];connected:boolean;runState:RunState;runner:InventaRun}){
   const [showAssistantReview,setShowAssistantReview]=useState(inventaMode()==="ai");
-  const [clarifiedYear,setClarifiedYear]=useState("");
+  const [yearConfirmation,setYearConfirmation]=useState<{url:string;date:string;key:string|null;saved:boolean}|null>(null);
   const [sheetOptions,setSheetOptions]=useState<{url:string;title:string}[]>([]);
   const [loadingSheets,setLoadingSheets]=useState(false);
   const [service,setService]=useState("");
@@ -331,10 +332,6 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
   const sheetUrl=selectedSheet||sheetTabs[0]?.url||"";
   const runBusy=["waiting","running","pausing"].includes(runState.phase);
   const selectedTitle=sheetOptions.find(sheet=>sheet.url===sheetUrl)?.title||"";
-  const sheetDayMonth=selectedTitle.match(/(?:^|\s)(\d{1,2})[./-](\d{1,2})(?!\d)/);
-  const needsYear=runState.source===sheetUrl&&runState.message.includes("sheet_date_not_verified");
-  const clarifiedDate=needsYear&&/^\d{4}$/.test(clarifiedYear)&&sheetDayMonth?
-    `${clarifiedYear}-${sheetDayMonth[2].padStart(2,"0")}-${sheetDayMonth[1].padStart(2,"0")}`:undefined;
   const [clientId,setClientId]=useState("");
   const [clientSecret,setClientSecret]=useState("");
   const [sheetsStatus,setSheetsStatus]=useState<GoogleSheetsStatus>({connected:false,status:"not_connected",error:null});
@@ -343,6 +340,12 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
   const [sheetNotice,setSheetNotice]=useState("");
   const [inventaReport,setInventaReport]=useState<any|null>(null);
   const [inventaReportUrl,setInventaReportUrl]=useState("");
+  const activeReport=inventaReportUrl===sheetUrl?inventaReport:null;
+  const needsYear=activeReport?.analysis.identification?.blocker==="unverified_date";
+  const confirmedDate=yearConfirmation?.url===sheetUrl?yearConfirmation.date:undefined;
+  const statusDateReady=!!(confirmedDate||activeReport?.analysis.sheet_inventory_date);
+  const automaticYearConflict=runState.source===sheetUrl&&runState.phase==="error"&&runState.message.includes("inventory_year_conflict");
+
 
   const refreshSheetsStatus=useCallback(async()=>{
     if(!connected){setSheetsStatus({connected:false,status:"agent_stopped",error:null});return;}
@@ -379,41 +382,84 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
     }catch(error){setSheetError(String(error));}
     finally{setBusy(false);}
   };
-  const analyzeActiveInventa=async(inventoryYear?:number)=>{
+  const analyzeActiveInventa=async(inventoryYear:number)=>{
+    const spreadsheetUrl=sheetUrl;
+    if(!spreadsheetUrl||!activeReport||!needsYear||busy||runBusy)return;
     setBusy(true);setSheetError("");setSheetNotice("");
-    if(inventoryYear===undefined)setInventaReport(null);
-    const activeTab=sheetUrl?{url:sheetUrl}:undefined;
-    if(!activeTab){setSheetError("Не найдена переданная вкладка Google Sheets. Открой инвентаризацию в браузере и поделись этой вкладкой через Browser Bridge.");setBusy(false);return;}
-    const spreadsheetUrl=activeTab.url;
+    const previousKey=await inventoryYearKey(spreadsheetUrl,activeReport.source);
     try{
       const result=await invoke<any>("analyze_active_inventa",{spreadsheetUrl,inventoryYear});
+      const key=await inventoryYearKey(spreadsheetUrl,result.source);
+      if(previousKey&&key!==previousKey)throw Error("inventory_year_source_changed");
+      const date=result.analysis.identification?.inventory_date;
+      if(!date||!date.startsWith(inventoryYear+"-")||result.analysis.identification.blocker){
+        setSheetError("Не удалось подтвердить дату. Проверь название листа и год.");return;
+      }
+      let saved=false;
+      try{if(key){localStorage.setItem(key,String(inventoryYear));saved=true;}}catch{/* Session still works. */}
+      setYearConfirmation({url:spreadsheetUrl,date,key,saved});
       setInventaReport(result);setInventaReportUrl(spreadsheetUrl);
-      setSheetNotice("Инвентаризация прочитана. Анализ выполнен без изменения исходной таблицы.");
-    }catch(error){setSheetError(String(error).includes("inventory_year_conflict")?"Указанный год не совпадает с подтверждённой датой листа.":String(error));}
+      setSheetNotice(saved?"Год сохранён для этого листа.":"Год подтверждён для текущего сеанса.");
+    }catch(error){setSheetError(String(error).includes("inventory_year_conflict")?
+      "Год не совпадает с датой в листе. Перечитай дату листа и проверь данные.":String(error));}
     finally{setBusy(false);}
+  };
+  const [dateRefresh,setDateRefresh]=useState(0);
+  const forgetInventoryYear=()=>{
+    try{if(yearConfirmation?.key)localStorage.removeItem(yearConfirmation.key);}catch{/* Best effort. */}
+    setYearConfirmation(null);setDateRefresh(x=>x+1);
   };
   const sheetsAuthorized=sheetsStatus.status==="authorized"||sheetsStatus.connected;
   // Started by Malenia from the chat: begin as soon as the sheet and access are ready.
   const autoStartDone=useRef(0);
   useEffect(()=>{
     if(!autoStart||mode!=="work"||autoStartDone.current===autoStart)return;
-    const ready=connected&&sheetsAuthorized&&!!sheetUrl&&!runBusy&&!busy&&!needsYear&&!loadingSheets;
-    if(ready){autoStartDone.current=autoStart;void runner.start(sheetUrl,clarifiedDate);onAutoStarted?.(true);return;}
+    const ready=connected&&sheetsAuthorized&&!!sheetUrl&&!runBusy&&!busy&&statusDateReady&&!(automaticYearConflict&&confirmedDate)&&!loadingSheets;
+    if(ready){autoStartDone.current=autoStart;void runner.start(sheetUrl,confirmedDate);onAutoStarted?.(true);return;}
     const timer=window.setTimeout(()=>{if(autoStartDone.current!==autoStart){autoStartDone.current=autoStart;onAutoStarted?.(false);}},8000);
     return()=>window.clearTimeout(timer);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[autoStart,connected,sheetsAuthorized,sheetUrl,runBusy,busy,needsYear,loadingSheets]);
+  },[autoStart,connected,sheetsAuthorized,sheetUrl,runBusy,busy,statusDateReady,confirmedDate,automaticYearConflict,loadingSheets]);
   useEffect(()=>{
     if(!sheetUrl||!sheetsAuthorized||!connected)return;
-    let cancelled=false;setLoadingSheets(true);
-    invoke<any>("analyze_active_inventa",{spreadsheetUrl:sheetUrl}).then(report=>{
+    let cancelled=false;setLoadingSheets(true);setYearConfirmation(null);setInventaReportUrl("");
+    (async()=>{
+      const initial=await invoke<any>("analyze_active_inventa",{spreadsheetUrl:sheetUrl});
+      if(cancelled)return;
+      const base=sheetUrl.split("?")[0];
+      setSheetOptions((initial.source.available_sheets||[]).map((sheet:{id:number;title:string})=>({url:base+"?gid="+sheet.id,title:sheet.title})));
+      const key=await inventoryYearKey(sheetUrl,initial.source);
+      const year=readInventoryYear(key,localStorage);
+      let report=initial;
+      if(key&&year!==undefined){
+        if(initial.analysis.identification?.blocker==="unverified_date"){
+          try{
+            const candidate=await invoke<any>("analyze_active_inventa",{spreadsheetUrl:sheetUrl,inventoryYear:year});
+            const currentKey=await inventoryYearKey(sheetUrl,candidate.source);
+            if(cancelled)return;
+            if(currentKey!==key)throw Error("inventory_year_source_changed");
+            if(candidate.analysis.identification?.blocker||!candidate.analysis.identification?.inventory_date?.startsWith(year+"-"))
+              throw Error("inventory_year_unverified");
+            report=candidate;
+            setYearConfirmation({url:sheetUrl,date:candidate.analysis.identification.inventory_date,key,saved:true});
+          }catch(error){
+            if(cancelled)return;
+            if(/inventory_year_(conflict|source_changed|unverified)/.test(String(error))){
+              try{localStorage.removeItem(key);}catch{/* Best effort. */}
+              setSheetNotice("Сохранённый год не подтвердился. Проверь дату выбранного листа.");
+            }else setSheetNotice("Не удалось повторно проверить сохранённый год. Попробуй обновить сведения о листе.");
+
+          }
+        }else if(initial.analysis.sheet_inventory_date&&!initial.analysis.sheet_inventory_date.startsWith(year+"-")){
+          try{localStorage.removeItem(key);}catch{/* Best effort. */}
+          if(!cancelled)setSheetNotice("Сохранённый год не совпал с датой листа. Используется дата из свежих данных.");
+        }
+      }
       if(cancelled)return;
       setInventaReport(report);setInventaReportUrl(sheetUrl);setSheetError("");
-      const base=sheetUrl.split("?")[0];
-      setSheetOptions((report.source.available_sheets||[]).map((sheet:{id:number;title:string})=>({url:base+"?gid="+sheet.id,title:sheet.title})));
-    }).catch(error=>{if(!cancelled)setSheetError(String(error));}).finally(()=>{if(!cancelled)setLoadingSheets(false);});
+    })().catch(error=>{if(!cancelled)setSheetError(String(error));}).finally(()=>{if(!cancelled)setLoadingSheets(false);});
     return()=>{cancelled=true;};
-  },[sheetUrl,sheetsAuthorized,connected]);
+  },[sheetUrl,sheetsAuthorized,connected,dateRefresh]);
   const statusLabel=sheetsAuthorized?"Подключён · чтение и редактирование":
     sheetsStatus.status==="authorizing"?"Ожидает подтверждения в браузере":
     sheetsStatus.status==="reauthorization_required"?"Требуется повторная авторизация":
@@ -432,12 +478,14 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
     {sheetNotice?<p className="alert success" role="status">{sheetNotice}</p>:null}
     {mode==="work"?<article className="panel inventa-workbench" aria-label="Инвентаризация">
       <div className="workbench-heading"><div><h2>Работа с листом</h2><p>Можно проверить статусы всего листа или отдельно сверить товар по одному заказу.</p></div><span className={"workbench-status "+(runBusy?"working":"")}>{runBusy?"В процессе":runState.phase==="completed"?"Завершено":"Инвентаризация"}</span></div>
-      <label>Таблица и лист<select value={sheetUrl} disabled={runBusy||busy} onChange={e=>{onSelectSheet(e.target.value);setClarifiedYear("");}}>
+      <label>Таблица и лист<select value={sheetUrl} disabled={runBusy||busy} onChange={e=>{onSelectSheet(e.target.value);setSheetNotice("");}}>
         {!sheetTabs.length?<option value="">Передай вкладку инвентаризации через расширение</option>:null}
         {sheetTabs.filter(tab=>!sheetOptions.some(sheet=>sheet.url===tab.url)).map(tab=><option value={tab.url} key={tab.id}>{tab.title} · открытый лист</option>)}
         {sheetOptions.map(sheet=><option value={sheet.url} key={sheet.url}>{sheet.title}</option>)}
       </select></label>
-      {inventaReport?.analysis.sheet_inventory_date?<p>Дата листа: <b>{inventaReport.analysis.sheet_inventory_date}</b></p>:null}
+      {(confirmedDate||activeReport?.analysis.sheet_inventory_date)?<p>Дата листа: <b>{confirmedDate||activeReport.analysis.sheet_inventory_date}</b>
+        {confirmedDate?<button className="secondary" disabled={busy||runBusy||loadingSheets} onClick={forgetInventoryYear}>{yearConfirmation?.saved?"Забыть сохранённый год":"Уточнить год заново"}</button>:null}</p>:null}
+      {automaticYearConflict?<button className="secondary" disabled={busy||runBusy||loadingSheets} onClick={forgetInventoryYear}>Перечитать дату листа</button>:null}
       {inventaReportUrl===sheetUrl&&inventaReport?.analysis.identification?<div className="sources-notice">
         <b>Подготовка к опознанию</b>{inventaReport.analysis.identification.blocker?
           <p>{({select_tab:"Выбери точную вкладку Инвента.",ambiguous_columns:"В листе есть неоднозначные заголовки.",unverified_date:"Не удалось подтвердить дату листа."} as Record<string,string>)[inventaReport.analysis.identification.blocker]||"Лист пока не готов к опознанию."}</p>:
@@ -451,12 +499,11 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
           tabs={tabs} spreadsheetUrl={sheetUrl} inventoryYear={Number(inventaReport.analysis.identification.inventory_date.slice(0,4))}
           disabled={busy||runBusy||loadingSheets||!connected||!sheetsAuthorized} onBusy={setBusy}/>:null}
       {!sheetsAuthorized?<div className="work-empty"><Plug size={24}/><b>Подключите Google Sheets</b><p>Это нужно для чтения инвентаризации и сохранения результатов.</p><button className="secondary" onClick={onOpenConnections}>Настроить подключение <ArrowUpRight size={15}/></button></div>:!sheetUrl?<div className="work-empty"><Globe2 size={24}/><b>Передайте таблицу из браузера</b><p>Откройте инвентаризацию → расширение Малении → «Использовать эту вкладку».</p></div>:null}
-      {needsYear?<label>Уточни только год для листа «{selectedTitle}»<input type="number" min="1900" max="9999" value={clarifiedYear} onChange={e=>setClarifiedYear(e.target.value)}/><small>День и месяц уже взяты из названия. В данных листа не нашлось однозначного года.</small></label>:null}
       {loadingSheets?<p role="status">Загружаю названия листов и дату…</p>:null}
       <div className="inventory-status-actions"><div className="inventory-section-heading"><strong>Проверка статусов листа</strong><small>Сначала DataLens, затем Asgard. Эта проверка может обновлять статусы в выбранном листе.</small></div>
       <InventaMode onMode={mode=>setShowAssistantReview(mode==="ai")} disabled={busy||runBusy}/>
       <div className="google-actions">
-        <button className="primary" disabled={!connected||!sheetsAuthorized||!sheetUrl||loadingSheets||busy||runBusy||(needsYear&&!clarifiedDate)} onClick={()=>void runner.start(sheetUrl,clarifiedDate)}><Play size={16}/>{runState.phase==="paused"||runState.phase==="error"?"Продолжить проверку":"Начать проверку"}</button>
+        <button className="primary" disabled={!connected||!sheetsAuthorized||!sheetUrl||loadingSheets||busy||runBusy||!statusDateReady||(automaticYearConflict&&!!confirmedDate)} onClick={()=>void runner.start(sheetUrl,confirmedDate)}><Play size={16}/>{runState.phase==="paused"||runState.phase==="error"?"Продолжить проверку":"Начать проверку"}</button>
         
         {runBusy?<button className="secondary" disabled={runState.phase==="pausing"} onClick={()=>runner.pause()}>{runState.phase==="pausing"?"Ставим на паузу…":"Приостановить"}</button>:null}
         
@@ -466,7 +513,7 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
         {runState.total>0?<progress aria-label="Прогресс разбора" max={runState.total} value={runState.processed}/>:null}
       </div>
       {showAssistantReview&&runState.phase==="completed"&&runState.source===sheetUrl?<div className="google-actions"><button className="secondary" disabled={busy||loadingSheets||!connected} onClick={()=>onAskMalenia?.(statusTask(sheetUrl,selectedTitle))}><Sparkles size={15}/>Разобрать спорные строки в чате</button></div>:null}
-      <div className="settings-links"><button className="secondary" disabled={!connected||!sheetsAuthorized||!sheetUrl||loadingSheets||busy||runBusy||(needsYear&&!clarifiedDate)} onClick={()=>{if(window.confirm("Начать проверку выбранного листа заново? Сохранённая позиция будет сброшена."))void runner.restart(sheetUrl,clarifiedDate);}}>Начать заново</button></div>
+      <div className="settings-links"><button className="secondary" disabled={!connected||!sheetsAuthorized||!sheetUrl||loadingSheets||busy||runBusy||!statusDateReady||(automaticYearConflict&&!!confirmedDate)} onClick={()=>{if(window.confirm("Начать проверку выбранного листа заново? Сохранённая позиция будет сброшена."))void runner.restart(sheetUrl,confirmedDate);}}>Начать заново</button></div>
       <details className="inventory-details"><summary>Обсудить задачу в чате</summary><p>Открывает отдельный рабочий чат по инструкциям. Не запускает проверку листа автоматически с этой кнопки.</p><div className="google-actions">
         <button className="secondary malenia-task" disabled={!connected||!sheetUrl||busy||runBusy||loadingSheets} title="Маления сама разберёт строки по вашим инструкциям и спросит перед записью" onClick={()=>onAskMalenia?.(statusTask(sheetUrl,selectedTitle))}><Sparkles size={15}/>Статусы с Маленией</button>
         <button className="secondary malenia-task" disabled={!connected||!sheetUrl||busy||runBusy||loadingSheets} title="Маления определит наименования товаров по инструкции и спросит перед записью" onClick={()=>onAskMalenia?.(namingTask(sheetUrl,selectedTitle))}><Sparkles size={15}/>Наименования с Маленией</button>
@@ -503,7 +550,7 @@ function SourcesPage({mode,selectedSheet,onSelectSheet,onOpenConnections,tabs,co
           <>
           <div className="google-read-form">
             <div className="google-actions">
-              <button className="primary" disabled={busy} onClick={()=>void analyzeActiveInventa()}>{busy?"Анализируем…":"Обновить сведения о таблице"}</button>
+              <button className="primary" disabled={!sheetUrl||busy||runBusy||loadingSheets} onClick={()=>setDateRefresh(x=>x+1)}>{loadingSheets?"Анализируем…":"Обновить сведения о таблице"}</button>
               <button className="secondary" disabled={busy} onClick={()=>void disconnectSheets()}>Отключить Google</button>
             </div>
             <small>Маления ищет Google Sheets во вкладках, которыми ты поделился через Browser Bridge. Если gid отсутствует, она определяет лист по заголовкам инвентаризации. Подключение Google разрешает чтение и редактирование. Сам анализ таблицы не изменяет ячейки.</small>
@@ -533,7 +580,7 @@ function InventoryYearPreview({busy,run}:{busy:boolean;run:(year:number)=>void})
   return <form onSubmit={e=>{e.preventDefault();if(valid&&!busy)run(Number(year));}}>
     <label>Год листа <input type="text" inputMode="numeric" value={year} maxLength={4}
       disabled={busy} onChange={e=>setYear(e.target.value)} /></label>{" "}
-    <button type="submit" className="secondary" disabled={busy||!valid}>Уточнить год для опознания</button>
+    <button type="submit" className="secondary" disabled={busy||!valid}>Подтвердить год листа</button>
   </form>;
 }
 

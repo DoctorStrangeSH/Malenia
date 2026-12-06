@@ -409,13 +409,18 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                     self._send(422, {"error": "invalid_google_sheets_active_url"})
                     return
                 try:
-                    from .inventa import analyze_inventa
+                    from .inventa import analyze_inventa, validate_sheet_inventory_date
                     source = sheets.read_active_sheet(payload["spreadsheet_url"])
+                    inventory_date = payload.get("inventory_date")
+                    if inventory_date is not None:
+                        if source.get("gid_selected") is not True:
+                            raise ValueError("inventory_year_conflict")
+                        inventory_date = validate_sheet_inventory_date(source["values"], source["sheet_title"], inventory_date)
                     is_batch = parsed.path.endswith("check-order-batch")
                     marking = is_batch and payload.get("mark_found") is True
                     analysis = analyze_inventa(source["values"], source["sheet_title"],
                                               audit_batch_limit=20 if is_batch else 0, skip_found=marking,
-                                              inventory_date=payload.get("inventory_date"))
+                                              inventory_date=inventory_date)
                     if is_batch:
                         source_hash = hashlib.sha256(
                             (source["spreadsheet_id"] + "\n" + source["sheet_title"]).encode("utf-8")
@@ -436,7 +441,7 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                             analysis = analyze_inventa(source["values"], source["sheet_title"],
                                                       audit_batch_limit=20,
                                                       audit_batch_offset=offset, skip_found=marking,
-                                                      inventory_date=payload.get("inventory_date"))
+                                                      inventory_date=inventory_date)
                         selected = analysis["audit_candidates"]
                         if not selected:
                             self._send(409, {"error": "inventa_batch_complete",

@@ -34,6 +34,19 @@ fs.mkdirSync(output,{recursive:true});
     }
     if(command==="get_google_sheets_status")return {connected:state.authorized,status:state.authorized?"authorized":"not_connected",error:null};
     if(command==="connect_google_sheets"){state.authorized=true;return "Google подключён";}
+    if(command==="analyze_active_inventa"&&sessionStorage.getItem("mock-year-test")==="yes"){
+      const id=Number(new URL(args.spreadsheetUrl).searchParams.get("gid"));
+      const day=id===1?"15":"16";
+      const changed=sessionStorage.getItem("mock-year-changed")==="yes"&&id===1;
+      if(args.inventoryYear!==undefined&&changed)throw "inventory_year_conflict";
+      const year=changed?2027:args.inventoryYear;
+      const title=day+".11 (Архив)";
+      const date=year?year+"-11-"+day:null;
+      return {source:{spreadsheet_id:"demo",sheet_id:id,gid_selected:true,sheet_title:title,
+        available_sheets:[{id:1,title:"15.11 (Архив)"},{id:2,title:"16.11 (Архив)"}]},
+        analysis:{sheet_inventory_date:changed?date:null,identification:{inventory_date:date,
+          blocker:date?null:"unverified_date",ready:38,review:2,routes:{direct:37}}}};
+    }
     if(command==="analyze_active_inventa")return {source:{spreadsheet_title:"ИНВента",sheet_title:args.spreadsheetUrl.endsWith("2")?"16.11.2026":"15.11.2026",available_sheets:[{id:1,title:"15.11.2026"},{id:2,title:"16.11.2026"}]},analysis:{identification:{inventory_date:args.spreadsheetUrl.endsWith("2")?"2026-11-16":"2026-11-15",ready:38,review:2,blocker:null,routes:{direct:37}},sheet_inventory_date:args.spreadsheetUrl.endsWith("2")?"2026-11-16":"2026-11-15",rows_analyzed:40,status_counts:{"Найден":20},duplicate_order_ids:[],invalid_date_rows:[],invalid_cost_rows:[],missing_ticket_rows:[],missing_required:{}}};
     if(command==="preview_inventory_lookup"){
       if(state.lookupFixture)return {preview:state.lookupFixture};
@@ -436,6 +449,41 @@ fs.mkdirSync(output,{recursive:true});
   assert.equal(await previous.isChecked(),false);
   assert.equal(await previous.isDisabled(),true);
   assert.equal(await page.evaluate(()=>window.__uiMock.calls.some(c=>c.command==="preview_inventory_lookup")),false);
+  await page.evaluate(()=>{
+    sessionStorage.setItem("mock-year-test","yes");
+    for(const key of Object.keys(localStorage))if(key.startsWith("malenia:inventory-lookup:"))localStorage.removeItem(key);
+  });
+  await page.reload();
+  await openInventory();
+  const year=page.getByLabel("Год листа",{exact:true});
+  await year.waitFor();
+  assert.equal(await page.getByRole("button",{name:"Начать проверку",exact:true}).isDisabled(),true);
+  await year.fill("2026");
+  await page.getByRole("button",{name:"Подтвердить год листа"}).click();
+  await page.getByText("Год сохранён для этого листа.",{exact:true}).waitFor();
+  await page.reload();
+  await openInventory();
+  await page.getByText(/Дата опознания: 2026-11-15/).waitFor();
+  assert.equal(await year.count(),0);
+  assert.equal(await page.evaluate(()=>window.__uiMock.calls.some(c=>c.command==="check_inventa_order_batch")),false);
+  await lookup.getByRole("checkbox",{name:"Записывать результат в выбранный лист"}).uncheck();
+  await lookup.getByRole("button",{name:"Проверить один заказ",exact:true}).click();
+  await page.waitForFunction(()=>window.__uiMock.calls.some(c=>c.command==="preview_inventory_lookup"&&c.args.inventoryYear===2026&&!c.args.writeProduct));
+  await lookup.getByText("Тестовый товар (Вариант А) · SSKU 70001").waitFor();
+  await page.getByRole("button",{name:"Начать проверку",exact:true}).click();
+  await page.waitForFunction(()=>window.__uiMock.calls.some(c=>c.command==="check_inventa_order_batch"&&c.args.inventoryDate==="2026-11-15"));
+  await page.getByRole("button",{name:"Приостановить"}).click();
+  await select.selectOption({label:"16.11 (Архив)"});
+  await year.waitFor();
+  assert.equal(await year.inputValue(),"");
+  await select.selectOption({label:"15.11 (Архив)"});
+  await page.getByText(/Дата опознания: 2026-11-15/).waitFor();
+  await page.evaluate(()=>sessionStorage.setItem("mock-year-changed","yes"));
+  await page.reload();
+  await openInventory();
+  await page.getByText(/Дата опознания: 2027-11-15/).waitFor();
+  assert.equal(await page.getByRole("button",{name:"Забыть сохранённый год"}).count(),0);
+  assert.equal(await page.evaluate(()=>Object.keys(localStorage).some(k=>k.startsWith("malenia:inventory-year:"))),false);
   assert.deepEqual(errors,[]);
   console.log("Desktop UI: local browser setup and explicit replacement confirmation, assistant-first launch, persistent conversation and draft, tool search and categories, connections, inventory as a selected tool, exact sheet selection, pause/restart/completion and four destinations at three widths passed.");
  }finally{if(browser)await browser.close();server.kill();}
