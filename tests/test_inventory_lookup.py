@@ -41,6 +41,16 @@ class InventoryLookupTests(unittest.TestCase):
         self.assertEqual(self.run_lookup(after=2)["outcome"], "no_more_direct_orders")
         self.browser.run.assert_not_called()
 
+    def test_unconfirmed_search_never_advances_to_tracker(self):
+        for error in ("asgard_search_control_disabled", "asgard_search_control_unconfirmed"):
+            with self.subTest(error=error):
+                report = self.run_lookup(asgard={"error": error})
+                self.assertEqual(report["outcome"], error)
+                self.assertFalse(report["tracker_checked"])
+                self.assertTrue(report["read_only"])
+                self.browser.run.assert_called_once_with(
+                    "lookup_direct_asgard", {"order": ORDER, "search_url": SEARCH})
+
     def test_ambiguity_and_closed_match(self):
         self.assertEqual(self.run_lookup(ticket("ANOMALIISC-901"), ticket("BRAKSC-902"))["outcome"], "ambiguous_match")
         self.assertEqual(self.run_lookup(ticket("ANOMALIISC-901", closed=True))["outcome"], "already_routed")

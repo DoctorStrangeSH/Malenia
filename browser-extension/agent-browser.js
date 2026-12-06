@@ -310,8 +310,6 @@ const MaleniaBrowser = (() => {
         !/^[0-9]{8,20}$/.test(order)) return {error:"asgard_navigation_unconfirmed"};
     const clean = v => String(v || "").replace(/\s+/g," ").trim();
     const visible = el => el.getClientRects().length > 0 && !el.closest('[hidden],[aria-hidden="true"]');
-    const label = el => clean(el.getAttribute("aria-label") || el.getAttribute("title") ||
-      el.labels?.[0]?.innerText || el.placeholder || el.innerText);
     const blocked = () => {
       if (/доступ запрещ[её]н|нет доступа к странице|укажите обоснование/i.test(document.body?.innerText || ""))
         return {error:"access_required"};
@@ -391,37 +389,70 @@ const MaleniaBrowser = (() => {
     if(field.type==="number"&&order.startsWith("0"))return {error:"asgard_search_section_unconfirmed"};
     if(inputs().some(el=>region.contains(el)&&el.value))
       return {error:"asgard_search_filters_present"};
-    const findButtons = () => [...region.querySelectorAll('button,[role=button]')].filter(el=>{
-      if(!visible(el)||el.closest('dialog,[role=dialog]')||el.getAttribute("aria-haspopup"))return false;
-      const name=label(el);
-      if(/^(Поиск|Найти|Найти заказ|Поиск заказов|Search)$/i.test(name))return true;
-      if(name)return false;
-      return !!el.querySelector('svg[aria-label="Поиск"],svg[data-icon="search"],svg use[href$="#search"]');
-    });
-    let candidates=findButtons();
-    if(candidates.length>1)return {error:"asgard_search_control_ambiguous"};
-    // The verified Orders field also has a documented Enter action. Never
-    // invoke a generic form submission as a fallback or click an unlabeled control.
+    const isSearchName = value => /^(Поиск|Найти|Найти заказ|Найти заказы|Поиск заказов|Search|Search orders)$/i.test(clean(value));
+    const boundary = 'form,section,fieldset,[role="tabpanel"],[role="main"],main';
+    const findButtons = () => {
+      const members=inputs().filter(x=>region.contains(x));
+      let found=[];
+      // Some layouts put the action next to (not inside) the filter grid.
+      // Stay within the same panel and never include another group's fields.
+      for(let scope=region,depth=0;scope && scope!==document.body && depth<4;scope=scope.parentElement,depth++){
+        if(inputs().filter(x=>scope.contains(x)).length!==members.length)break;
+        const buttons=[...scope.querySelectorAll('button,input[type="submit"],[role=button]')].filter(el=>{
+          if(!visible(el)||el.closest('footer,dialog,[role=dialog],nav')||el.getAttribute("aria-haspopup"))return false;
+          if(el.form && el.form!==field.form)return false;
+          const owner=el.closest(boundary);
+          if(owner&&!owner.contains(field))return false;
+          const labelled=(el.getAttribute("aria-labelledby")||"").split(/\s+/).filter(Boolean)
+            .map(id=>document.getElementById(id)?.textContent).join(" ");
+          const accessibleName=clean(el.getAttribute("aria-label"))||clean(labelled);
+          const text=clean(el.innerText||el.textContent)||(el.matches('input[type="submit"]')?clean(el.value):"");
+          if(accessibleName)return isSearchName(accessibleName);
+          if(text)return isSearchName(text);
+          const title=clean(el.getAttribute("title"));
+          if(title)return isSearchName(title);
+          return [...el.querySelectorAll('svg')].some(svg=>
+            isSearchName(svg.getAttribute("aria-label")||svg.querySelector("title")?.textContent)||
+            svg.matches('[data-icon="search"]')||[...svg.querySelectorAll('use')].some(use=>
+              /#(?:icon-)?search$/i.test(use.getAttribute("href")||use.getAttribute("xlink:href")||"")));
+        });
+        found=buttons;
+        if(buttons.length>1||scope.matches(boundary))break;
+      }
+      return found;
+    };
+    if(findButtons().length>1)return {error:"asgard_search_control_ambiguous"};
     const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")?.set;
     if(!setter)return {error:"asgard_search_form_unconfirmed"};
     field.focus();
     setter.call(field,order);
     field.dispatchEvent(new Event("input",{bubbles:true}));
     field.dispatchEvent(new Event("change",{bubbles:true}));
-    await new Promise(resolve=>setTimeout(resolve,80));
-    const after=blocked();if(after)return after;
-    if(location.href!==expectedUrl||findOrders().length!==1||findOrders()[0].field!==field||field.value!==order||
-       inputs().some(el=>el!==field&&region.contains(el)&&el.value))
-      return {error:"asgard_search_form_unconfirmed"};
-    candidates=findButtons();
-    if(candidates.length===1&&!candidates[0].disabled&&candidates[0].getAttribute("aria-disabled")!=="true")
-      candidates[0].click();
-    else if(candidates.length===0){
-      const key={key:"Enter",code:"Enter",keyCode:13,which:13,bubbles:true,cancelable:true};
-      field.dispatchEvent(new KeyboardEvent("keydown",key));
-      if(location.href===expectedUrl&&!blocked())field.dispatchEvent(new KeyboardEvent("keyup",key));
-    }else return {error:"asgard_search_form_unconfirmed"};
-    return {submitted:true};
+    // Controlled forms can enable or render the control only after a debounce.
+    // Re-check the same page and form before every candidate click.
+    let candidate;
+    for(let i=0;i<16;i++){
+      await new Promise(resolve=>setTimeout(resolve,125));
+      const after=blocked();if(after)return after;
+      const current=findOrders();
+      if(location.href!==expectedUrl||current.length!==1||current[0].field!==field||
+         current[0].region!==region||field.value!==order||
+         inputs().some(el=>el!==field&&region.contains(el)&&el.value))
+        return {error:"asgard_search_form_unconfirmed"};
+      const matches=findButtons();
+      if(matches.length>1)return {error:"asgard_search_control_ambiguous"};
+      candidate=matches[0];
+      if(candidate&&!candidate.matches(':disabled')&&!candidate.closest('[aria-disabled="true"],[inert]')){
+        candidate.click();
+        return {submitted:true,method:"button"};
+      }
+    }
+    if(candidate)return {error:"asgard_search_control_disabled"};
+    // A synthetic Enter may reach the verified field's handler, but it does
+    // not cause native submission. Only accept it if matching results follow.
+    const key={key:"Enter",code:"Enter",keyCode:13,which:13,bubbles:true,cancelable:true};
+    field.dispatchEvent(new KeyboardEvent("keydown",key));
+    return {submitted:true,method:"enter"};
   }
 
   async function lookupDirectAsgard(args) {
@@ -518,7 +549,7 @@ const MaleniaBrowser = (() => {
           }
           if(result?.text||["access_required","login_required"].includes(result?.error))return result;
         }while(Date.now()<until);
-        return {error:"asgard_results_unconfirmed"};
+        return {error:acted.method==="enter"?"asgard_search_control_unconfirmed":"asgard_results_unconfirmed"};
       }
       if (search.error) return search;
       await chrome.tabs.update(tab.id,{url:search.url});

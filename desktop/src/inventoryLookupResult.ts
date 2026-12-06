@@ -57,6 +57,7 @@ export function lookupAdvice(outcome:string){
   if(outcome==="login_required"||outcome.endsWith("_navigation_unconfirmed"))return "Проверь вход в нужный сервис и адрес поиска. Затем повтори проверку той же строки.";
   if(outcome==="ambiguous_columns")return "Проверь заголовки в исходном листе: нужные столбцы должны определяться однозначно.";
   if(outcome==="asgard_search_filters_present")return "Очисти посторонние фильтры в форме «Заказы». Затем повтори проверку той же строки.";
+  if(outcome==="asgard_search_control_disabled"||outcome==="asgard_search_control_unconfirmed")return "Сверка остановилась на запуске поиска Asgard. Трекер не проверялся; таблица не изменена.";
   if(outcome.startsWith("asgard_order_field_")||outcome==="asgard_search_form_unconfirmed"||
      outcome==="asgard_search_control_ambiguous"||outcome==="asgard_search_section_unconfirmed"){
     return "В «Источниках поиска» проверь, что выбран раздел Asgard «Заказы». Если адрес верный, форма могла измениться: строка осталась непроверенной.";

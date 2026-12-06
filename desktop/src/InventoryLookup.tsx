@@ -25,6 +25,8 @@ const labels:Record<string,string>={
   asgard_search_section_unconfirmed:"Поле «Заказ» видно, но соседние поля не подтверждают раздел поиска заказов.",
   asgard_search_filters_present:"В поиске Asgard уже заполнены поля. Маления их не меняет.",
   asgard_search_control_ambiguous:"В разделе «Заказы» найдено несколько подходящих кнопок поиска.",
+  asgard_search_control_disabled:"Номер введён, но кнопка поиска Asgard осталась недоступна.",
+  asgard_search_control_unconfirmed:"Номер введён, но запуск поиска Asgard не подтверждён.",
   asgard_results_unconfirmed:"Asgard не показал однозначную карточку заказа.",
   asgard_navigation_unconfirmed:"Asgard открыл другую страницу. Проверка не завершена.",
   asgard_order_unconfirmed:"Не удалось подтвердить номер заказа и полный состав корзины в Asgard.",

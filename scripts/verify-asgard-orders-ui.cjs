@@ -9,16 +9,20 @@ const logistic='<section><h2>Логистические заказы</h2><input 
 const ordinary='<input placeholder="Заказ"><input placeholder="Возврат"><input placeholder="Телефон" type="tel"><input placeholder="Email" type="email"><input placeholder="UID"><button aria-haspopup="menu">Дополнительно</button>';
 async function fixture(kind){
  let dom,calls=[],close=0;
- let deferred=0;
+ let deferred=0, clock=0;
  const paint=page=>{
    const d=dom.window.document;
    d.body.innerHTML='<main><h1>Поиск</h1>'+menu+(page==="returns"?'<section><input placeholder="Внешний ID заказа"><input placeholder="Штрихкод коробки"><button>Найти</button></section>':
-     '<section>'+ordinary+(kind==="occupied"?'<input placeholder="Дополнительно" value="existing">':'')
+     '<section>'+(["sibling","ambiguous-sibling"].includes(kind)?'<div>'+ordinary+(kind==="ambiguous-sibling"?'<button>Найти</button>':"")+'</div>':ordinary)+(kind==="occupied"?'<input placeholder="Дополнительно" value="existing">':'')
      +(kind==="duplicate-field"?'<input placeholder="Заказ">':'')
      +(kind==="ambiguous-button"?'<button>Поиск</button><button>Найти</button>':
-       kind==="enter"?'<button aria-label="Неизвестный значок"></button>':
+       ["enter","unhandled-enter","unsafe-sibling"].includes(kind)?'<button data-unsafe aria-label="Неизвестный значок"></button>':
+       kind==="svg-title"?'<button data-search><svg><title>Найти заказы</title></svg></button>':
+       ["sibling","ambiguous-sibling"].includes(kind)?'<div><button data-search title="Открыть панель поиска">Найти заказы</button></div>':
+       ["delayed-enable","disabled"].includes(kind)?'<button aria-label="Поиск" disabled></button>':
        kind==="icon"?'<button><svg data-icon="search"></svg></button>':'<button aria-label="Поиск"></button>')
-     +'</section>')+(kind==='parallel-section'?logistic:'')+'</main>';
+     +'</section>')+(kind==='parallel-section'?logistic:'')
+     +(kind==="unsafe-sibling"?'<section><button data-unsafe>Найти</button></section>':'')+'</main>';
    if(kind==="composite")for(const input of d.querySelectorAll("input")) {
       const field=d.createElement("div");
       const caption=d.createElement("span");
@@ -36,7 +40,10 @@ async function fixture(kind){
       const submit=d.querySelector('form button');
       if(submit)submit.onclick=()=>calls.push("denied click");
    };
-   d.querySelector('button[aria-label="Поиск"],button:has(svg)')?.addEventListener("click",find);
+   const button=d.querySelector('button[aria-label="Поиск"],button:has(svg),button[data-search]');
+   button?.addEventListener("click",find);
+   for(const el of d.querySelectorAll("[data-unsafe]"))el.onclick=()=>calls.push("unsafe click");
+   if(kind==="delayed-enable")field.addEventListener("input",()=>dom.window.setTimeout(()=>{button.disabled=false;},400));
    if(kind==="composite")for(const field of d.querySelectorAll("input")){
      field.dataset.fixtureCaption=field.placeholder; field.removeAttribute("placeholder");
    }
@@ -57,7 +64,7 @@ async function fixture(kind){
    async update(){throw Error("No guessed navigation")},async remove(){close++}},
   scripting:{async executeScript({func,args}){if(kind==="late-hydration"&&args[0]==="probe_orders"&&++deferred===3)paint("orders");dom.window.args=args;return [{result:await dom.window.eval("("+func.toString()+")(...args)")}]}}
  };
- const ctx={URL,chrome,module:{exports:{}},setTimeout:(fn)=>setTimeout(fn,1),Date};
+ const ctx={URL,chrome,module:{exports:{}},setTimeout:(fn)=>setTimeout(fn,1),Date:{now:()=>clock+=500}};
  vm.createContext(ctx);vm.runInContext(code,ctx);
  try{
   const result=await ctx.module.exports.perform({action:"lookup_direct_asgard",args:{order,search_url:kind==="plain-non-root"?root+"/search":root+"/"}});
@@ -65,17 +72,24 @@ async function fixture(kind){
  }finally{dom?.window.close()}
 }
 (async()=>{
- for(const kind of ["plain","plain-non-root","switch","icon","enter","denied-after","parallel-section","composite","late-hydration"]){
+ for(const kind of ["plain","plain-non-root","switch","icon","svg-title","sibling","delayed-enable","enter","denied-after","parallel-section","composite","late-hydration"]){
   const r=await fixture(kind);
   assert.deepEqual(r.calls,[...(kind==="switch"?["orders"]:[]),"Заказ","search"],kind);
   assert.equal(r.close,1);
   if(kind==="denied-after")assert.equal(r.result.error,"access_required");
   else {assert.match(r.result.text,/Тестовый товар/);assert.doesNotMatch(r.result.text,/Скрыто/);}
  }
- for(const [kind,error] of Object.entries({"occupied":"asgard_search_filters_present","duplicate-field":"asgard_order_field_ambiguous","ambiguous-button":"asgard_search_control_ambiguous","denied-before":"access_required","permission":"site_not_allowed"})){
+ for(const [kind,error] of Object.entries({"occupied":"asgard_search_filters_present","duplicate-field":"asgard_order_field_ambiguous","ambiguous-button":"asgard_search_control_ambiguous","ambiguous-sibling":"asgard_search_control_ambiguous","denied-before":"access_required","permission":"site_not_allowed"})){
   const r=await fixture(kind);
   assert.deepEqual(r.calls,[],kind);
   assert.equal(r.result.error,error,kind);
  }
- console.log("14 Asgard UI cases passed: Orders tab, exact input, search button and Enter, never interact with access prompts.");
+ for(const [kind,error] of Object.entries({"disabled":"asgard_search_control_disabled",
+       "unhandled-enter":"asgard_search_control_unconfirmed", "unsafe-sibling":"asgard_search_control_unconfirmed"})){
+  const r=await fixture(kind);
+  assert.deepEqual(r.calls,["Заказ"],kind);
+  assert.equal(r.result.error,error,kind);
+  assert.equal(r.close,1);
+ }
+ console.log("21 Asgard UI cases passed: exact Orders search, delayed control, safe diagnostics and no access-prompt interaction.");
 })().catch(err=>{console.error(err);process.exitCode=1;});
