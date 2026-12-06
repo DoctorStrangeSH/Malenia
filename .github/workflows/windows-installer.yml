@@ -2,7 +2,7 @@ name: Windows installer
 
 on:
   push:
-    branches: ["main", "feat/desktop-shell", "codex/malenia-browser-evidence", "codex/malenia-shared-tab-read", "codex/malenia-anomaly-structured", "codex/malenia-inventory-access-draft", "codex/malenia-inventory-identification", "codex/malenia-direct-asgard-preview", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-inventory-design-preview"]
+    branches: ["main", "feat/desktop-shell", "codex/malenia-browser-evidence", "codex/malenia-shared-tab-read", "codex/malenia-anomaly-structured", "codex/malenia-inventory-access-draft", "codex/malenia-inventory-identification", "codex/malenia-direct-asgard-preview", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-inventory-design-preview", "codex/malenia-inventory-year-memory"]
     paths:
       - "agent/**"
       - "browser-extension/**"
@@ -192,7 +192,7 @@ jobs:
           retention-days: 14
 
       - name: Assemble one reviewed Windows preview package
-        if: github.ref == 'refs/heads/codex/malenia-inventory-design-preview'
+        if: (github.ref == 'refs/heads/codex/malenia-inventory-design-preview' || github.ref == 'refs/heads/codex/malenia-inventory-year-memory')
         shell: pwsh
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "malenia-design-preview"
@@ -209,7 +209,7 @@ jobs:
           if (@(Get-ChildItem -LiteralPath $dir -File).Count -ne 4) { throw "Incomplete preview package" }
 
       - name: Upload designed workbench preview
-        if: github.ref == 'refs/heads/codex/malenia-inventory-design-preview'
+        if: (github.ref == 'refs/heads/codex/malenia-inventory-design-preview' || github.ref == 'refs/heads/codex/malenia-inventory-year-memory')
         uses: actions/upload-artifact@v4
         with:
           name: malenia-design-preview-win64
