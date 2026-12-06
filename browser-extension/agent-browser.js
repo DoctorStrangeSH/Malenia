@@ -389,7 +389,7 @@ const MaleniaBrowser = (() => {
     if(field.type==="number"&&order.startsWith("0"))return {error:"asgard_search_section_unconfirmed"};
     if(inputs().some(el=>region.contains(el)&&el.value))
       return {error:"asgard_search_filters_present"};
-    const isSearchName = value => /^(Поиск|Найти|Найти заказ|Найти заказы|Поиск заказов|Search|Search orders)$/i.test(clean(value));
+    const isSearchName = value => /^(Поиск|Искать|Найти|Найти заказ|Найти заказы|Поиск заказов|Найти по номеру заказа|Поиск по номеру заказа|Search|Search orders)$/i.test(clean(value));
     const boundary = 'form,section,fieldset,[role="tabpanel"],[role="main"],main';
     const findButtons = () => {
       const members=inputs().filter(x=>region.contains(x));

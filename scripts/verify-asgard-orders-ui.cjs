@@ -17,6 +17,7 @@ async function fixture(kind){
      +(kind==="duplicate-field"?'<input placeholder="Заказ">':'')
      +(kind==="ambiguous-button"?'<button>Поиск</button><button>Найти</button>':
        ["enter","unhandled-enter","unsafe-sibling","manual-after-stop"].includes(kind)?'<button data-unsafe aria-label="Неизвестный значок"></button>':
+       kind==="search-verb"?'<button data-search>Искать</button>':
        kind==="svg-title"?'<button data-search><svg><title>Найти заказы</title></svg></button>':
        ["sibling","ambiguous-sibling"].includes(kind)?'<div><button data-search title="Открыть панель поиска">Найти заказы</button></div>':
        ["delayed-enable","disabled"].includes(kind)?'<button aria-label="Поиск" disabled></button>':
@@ -53,7 +54,7 @@ async function fixture(kind){
    if(kind==="manual-after-stop"){
      // The unidentified control is not clicked by the extension.
      const manual=d.createElement("button");
-     manual.textContent="Искать";
+     manual.textContent="Действие";
      manual.onclick=find;
      field.after(manual);
    }
@@ -83,13 +84,14 @@ async function fixture(kind){
   const result=await ctx.module.exports.perform({action:"lookup_direct_asgard",args:{order,search_url:kind==="plain-non-root"?root+"/search":root+"/"}});
   if(kind==="manual-after-stop"&&!close){
     // Click the precise control the fixture inserts, never an extension action.
-    [...dom.window.document.querySelectorAll('button')].find(x=>x.textContent==="Искать")?.click();
+    [...dom.window.document.querySelectorAll('button')].find(x=>x.textContent==="Действие")?.click();
   }
-  return {result,calls,close};
+  return {result:JSON.parse(JSON.stringify(result)),calls,close};
  }finally{dom?.window.close()}
 }
-(async()=>{
- for(const kind of ["plain","plain-non-root","switch","icon","svg-title","sibling","delayed-enable","rerender","enter","denied-after","parallel-section","composite","late-hydration"]){
+module.exports={fixture};
+if(require.main===module)(async()=>{
+ for(const kind of ["plain","plain-non-root","switch","icon","search-verb","svg-title","sibling","delayed-enable","rerender","enter","denied-after","parallel-section","composite","late-hydration"]){
   const r=await fixture(kind);
   assert.deepEqual(r.calls,[...(kind==="switch"?["orders"]:[]),"Заказ","search"],kind);
   assert.equal(r.close,1);
@@ -110,5 +112,5 @@ async function fixture(kind){
   assert.equal(r.result.asgard_tab_retained,true,kind);
   assert.equal(r.close,0,kind);
  }
- console.log("24 Asgard UI cases passed: exact Orders search, delayed control, safe diagnostics and no access-prompt interaction.");
+ console.log("25 Asgard UI cases passed: exact Orders search, delayed control, safe diagnostics and no access-prompt interaction.");
 })().catch(err=>{console.error(err);process.exitCode=1;});

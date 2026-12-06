@@ -44,7 +44,8 @@ async function fixture(kind){
   return {result:JSON.parse(JSON.stringify(result)),opens,closed};
  }finally{dom?.window.close()}
 }
-(async()=>{
+module.exports={fixture};
+if(require.main===module)(async()=>{
  const hit=await fixture("ok");
  assert.deepEqual(hit.result.keys,["ANOMALIISC-901"]);
  assert.deepEqual(hit.result.cards[0].tracker_order_table,{version:1,order_ids:[order]});

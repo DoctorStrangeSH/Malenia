@@ -55,6 +55,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/verify-asgard-orders-ui.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify automatic read-only Asgard to Tracker flow
+        shell: pwsh
+        env:
+          PYTHONPATH: agent
+        run: |
+          $env:NODE_PATH = "$env:RUNNER_TEMP/malenia-dom/node_modules"
+          python scripts/verify-inventory-autosearch.py
       - name: Test DataLens empty results with real React controls
         shell: pwsh
         run: |
