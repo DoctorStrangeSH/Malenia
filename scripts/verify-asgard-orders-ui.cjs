@@ -16,7 +16,7 @@ async function fixture(kind){
      '<section>'+(["sibling","ambiguous-sibling"].includes(kind)?'<div>'+ordinary+(kind==="ambiguous-sibling"?'<button>Найти</button>':"")+'</div>':ordinary)+(kind==="occupied"?'<input placeholder="Дополнительно" value="existing">':'')
      +(kind==="duplicate-field"?'<input placeholder="Заказ">':'')
      +(kind==="ambiguous-button"?'<button>Поиск</button><button>Найти</button>':
-       ["enter","unhandled-enter","unsafe-sibling"].includes(kind)?'<button data-unsafe aria-label="Неизвестный значок"></button>':
+       ["enter","unhandled-enter","unsafe-sibling","manual-after-stop"].includes(kind)?'<button data-unsafe aria-label="Неизвестный значок"></button>':
        kind==="svg-title"?'<button data-search><svg><title>Найти заказы</title></svg></button>':
        ["sibling","ambiguous-sibling"].includes(kind)?'<div><button data-search title="Открыть панель поиска">Найти заказы</button></div>':
        ["delayed-enable","disabled"].includes(kind)?'<button aria-label="Поиск" disabled></button>':
@@ -33,7 +33,7 @@ async function fixture(kind){
    for(const input of d.querySelectorAll("input"))input.addEventListener("input",()=>calls.push(input.dataset.fixtureCaption||input.placeholder));
    const field=d.querySelector('input[placeholder="Заказ"]');
    const find=()=>{
-      assert.equal(field.value,order);
+      assert.equal(d.querySelector('input[placeholder="Заказ"]')?.value || field.value,order);
       calls.push("search");
       d.body.innerHTML=kind==="denied-after"?'<div role="dialog">Доступ запрещён<form><input><button>Отправить</button></form></div>':
         '<main>RU Заказ '+order+'\nСостав заказа\nТестовый товар\nSSKU: 70001\nКомментарии по заказу\nСкрыто</main>';
@@ -44,6 +44,19 @@ async function fixture(kind){
    button?.addEventListener("click",find);
    for(const el of d.querySelectorAll("[data-unsafe]"))el.onclick=()=>calls.push("unsafe click");
    if(kind==="delayed-enable")field.addEventListener("input",()=>dom.window.setTimeout(()=>{button.disabled=false;},400));
+   if(kind==="rerender")field.addEventListener("change",()=>{
+     const replacement=field.cloneNode();
+     replacement.value=field.value;
+     field.replaceWith(replacement);
+   });
+   if(kind==="reset")field.addEventListener("change",()=>{field.value="";});
+   if(kind==="manual-after-stop"){
+     // The unidentified control is not clicked by the extension.
+     const manual=d.createElement("button");
+     manual.textContent="Искать";
+     manual.onclick=find;
+     field.after(manual);
+   }
    if(kind==="composite")for(const field of d.querySelectorAll("input")){
      field.dataset.fixtureCaption=field.placeholder; field.removeAttribute("placeholder");
    }
@@ -68,11 +81,15 @@ async function fixture(kind){
  vm.createContext(ctx);vm.runInContext(code,ctx);
  try{
   const result=await ctx.module.exports.perform({action:"lookup_direct_asgard",args:{order,search_url:kind==="plain-non-root"?root+"/search":root+"/"}});
+  if(kind==="manual-after-stop"&&!close){
+    // Click the precise control the fixture inserts, never an extension action.
+    [...dom.window.document.querySelectorAll('button')].find(x=>x.textContent==="Искать")?.click();
+  }
   return {result,calls,close};
  }finally{dom?.window.close()}
 }
 (async()=>{
- for(const kind of ["plain","plain-non-root","switch","icon","svg-title","sibling","delayed-enable","enter","denied-after","parallel-section","composite","late-hydration"]){
+ for(const kind of ["plain","plain-non-root","switch","icon","svg-title","sibling","delayed-enable","rerender","enter","denied-after","parallel-section","composite","late-hydration"]){
   const r=await fixture(kind);
   assert.deepEqual(r.calls,[...(kind==="switch"?["orders"]:[]),"Заказ","search"],kind);
   assert.equal(r.close,1);
@@ -85,11 +102,13 @@ async function fixture(kind){
   assert.equal(r.result.error,error,kind);
  }
  for(const [kind,error] of Object.entries({"disabled":"asgard_search_control_disabled",
-       "unhandled-enter":"asgard_search_control_unconfirmed", "unsafe-sibling":"asgard_search_control_unconfirmed"})){
+       "unhandled-enter":"asgard_search_control_unconfirmed", "unsafe-sibling":"asgard_search_control_unconfirmed",
+       "manual-after-stop":"asgard_search_control_unconfirmed", "reset":"asgard_search_state_changed"})){
   const r=await fixture(kind);
-  assert.deepEqual(r.calls,["Заказ"],kind);
+  assert.deepEqual(r.calls,kind==="manual-after-stop"?["Заказ","search"]:["Заказ"],kind);
   assert.equal(r.result.error,error,kind);
-  assert.equal(r.close,1);
+  assert.equal(r.result.asgard_tab_retained,true,kind);
+  assert.equal(r.close,0,kind);
  }
- console.log("21 Asgard UI cases passed: exact Orders search, delayed control, safe diagnostics and no access-prompt interaction.");
+ console.log("24 Asgard UI cases passed: exact Orders search, delayed control, safe diagnostics and no access-prompt interaction.");
 })().catch(err=>{console.error(err);process.exitCode=1;});

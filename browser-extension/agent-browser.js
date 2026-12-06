@@ -385,7 +385,7 @@ const MaleniaBrowser = (() => {
     if(scoped.length>1)return {error:"asgard_order_field_ambiguous"};
     if(!scoped.length)return {error:exact().length?"asgard_search_section_unconfirmed":"asgard_order_field_missing"};
     if(stage==="probe_orders")return {ready:true};
-    const {field,region}=scoped[0];
+    let {field,region}=scoped[0];
     if(field.type==="number"&&order.startsWith("0"))return {error:"asgard_search_section_unconfirmed"};
     if(inputs().some(el=>region.contains(el)&&el.value))
       return {error:"asgard_search_filters_present"};
@@ -435,10 +435,12 @@ const MaleniaBrowser = (() => {
       await new Promise(resolve=>setTimeout(resolve,125));
       const after=blocked();if(after)return after;
       const current=findOrders();
-      if(location.href!==expectedUrl||current.length!==1||current[0].field!==field||
-         current[0].region!==region||field.value!==order||
-         inputs().some(el=>el!==field&&region.contains(el)&&el.value))
-        return {error:"asgard_search_form_unconfirmed"};
+      if(location.href!==expectedUrl||current.length!==1||current[0].field.value!==order||
+         inputs().some(el=>el!==current[0].field&&current[0].region.contains(el)&&el.value))
+        return {error:"asgard_search_state_changed"};
+      // Frameworks can replace the input after the event. Re-identify it
+      // by the verified Orders form and exact value without writing again.
+      ({field,region}=current[0]);
       const matches=findButtons();
       if(matches.length>1)return {error:"asgard_search_control_ambiguous"};
       candidate=matches[0];
@@ -465,6 +467,23 @@ const MaleniaBrowser = (() => {
     if (!await allowed(url.href)) return {error:"site_not_allowed"};
     // Follow the status workflow: Asgard may hydrate its controls only in the selected tab.
     const tab = await chrome.tabs.create({url:url.href,active:true});
+    let handoff=false;
+    const handoffOnStop=async(result,formUrl)=>{
+      if(!["asgard_search_state_changed","asgard_search_control_ambiguous","asgard_search_control_disabled",
+           "asgard_search_control_unconfirmed","asgard_results_unconfirmed","asgard_order_unconfirmed"].includes(result?.error))
+        return result;
+      try {
+        const tabState=await chrome.tabs.get(tab.id);
+        const live=new URL(tabState.url);
+        const orderCard=/^\/(?:order|orders)\/[0-9]+\/?$/.test(live.pathname);
+        if(!tabState.incognito&&live.origin===url.origin&&!live.username&&!live.password&&!live.hash&&
+           (live.href===formUrl || orderCard&&!live.search)&&await allowed(live.href)){
+          handoff=true;
+          return {...result,asgard_tab_retained:true};
+        }
+      } catch { /* The browser may already have closed this tab. */ }
+      return result;
+    };
     try {
       const stage = async (label, href) => {
         const loaded = await waitLoad(tab.id,8000);
@@ -502,6 +521,7 @@ const MaleniaBrowser = (() => {
         };
         if(root)await waitLoad(tab.id,8000);
         const first=await probeForm(url.href);
+        let actedFormUrl=url.href;
         let acted=first.ready ? await controls("submit",url.href) : first;
         if (missing.includes(acted.error)) {
           const switched=await controls("select_orders",url.href);
@@ -526,9 +546,14 @@ const MaleniaBrowser = (() => {
           }
           if(search.error!=="asgard_search_form_unconfirmed")return search;
           const next=await probeForm(live.href);
+          actedFormUrl=live.href;
           acted=next.ready?await controls("submit",live.href):next;
         }
-        if(!acted.submitted)return acted;
+        if(!acted.submitted){
+          if(["asgard_search_state_changed","asgard_search_control_disabled"].includes(acted.error))
+            return await handoffOnStop(acted,actedFormUrl);
+          return acted;
+        }
         const until=Date.now()+10000;
         do {
           await sleep(350);
@@ -545,11 +570,13 @@ const MaleniaBrowser = (() => {
                !/^\/(?:order|orders)\/[0-9]+\/?$/.test(destination.pathname)||destination.search||destination.hash)
               return {error:"asgard_navigation_unconfirmed"};
             await chrome.tabs.update(tab.id,{url:destination.href});
-            return await stage("card",destination.href);
+            const card=await stage("card",destination.href);
+            return await handoffOnStop(card,actedFormUrl);
           }
           if(result?.text||["access_required","login_required"].includes(result?.error))return result;
         }while(Date.now()<until);
-        return {error:acted.method==="enter"?"asgard_search_control_unconfirmed":"asgard_results_unconfirmed"};
+        return await handoffOnStop({error:acted.method==="enter"?
+          "asgard_search_control_unconfirmed":"asgard_results_unconfirmed"},actedFormUrl);
       }
       if (search.error) return search;
       await chrome.tabs.update(tab.id,{url:search.url});
@@ -557,7 +584,9 @@ const MaleniaBrowser = (() => {
       if (result.error || typeof result.text === "string") return result;
       await chrome.tabs.update(tab.id,{url:result.url});
       return await stage("card",result.url);
-    } finally { try { await chrome.tabs.remove(tab.id); } catch {} }
+    } finally {
+      if(!handoff){try { await chrome.tabs.remove(tab.id); } catch {}}
+    }
   }
 
   // Ordinary Tracker GET search only. Never submits a form or presses a button.

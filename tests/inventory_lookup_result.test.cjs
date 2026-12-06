@@ -38,3 +38,11 @@ test("missing and unrecognized write receipts both require review, never say unc
   assert.equal(skipped.stages[2].text,"Без изменений");
   assert.match(skipped.receipt,/ничего не записано/);
 });
+
+test("failed search only claims the Asgard tab is open after a positive handoff",()=>{
+  const base={outcome:"asgard_search_state_changed",tracker_checked:false};
+  const result=describeLookup({...base,asgard_tab_retained:true},false);
+  assert.match(result.nextAction,/Вкладка Asgard оставлена открытой/);
+  assert.equal(result.stages[1].text,"Поиск не запускался");
+  assert.doesNotMatch(describeLookup(base,false).nextAction,/оставлена открытой/);
+});

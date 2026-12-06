@@ -1,5 +1,5 @@
 type Evidence = {
-  outcome:string; source_row?:number; tracker_checked:boolean; blocked_source?:string;
+  outcome:string; source_row?:number; tracker_checked:boolean; blocked_source?:string; asgard_tab_retained?:boolean;
   candidates_checked?:number; sheet_write?:string; products?:readonly unknown[];
 };
 type Stage = {label:string; text:string; tone:"ok"|"warn"|"neutral"};
@@ -35,7 +35,9 @@ export function describeLookup(report:Evidence,requestedWrite:boolean){
   const trackerStopped=!complete&&(report.blocked_source==="tracker"||report.outcome.startsWith("tracker_")||asgardVerified);
   const asgardStopped=!asgardVerified&&!beforeSearch&&
     (report.blocked_source==="asgard"||report.outcome.startsWith("asgard_")||browserStops.has(report.outcome));
-  const nextAction=lookupAdvice(report.outcome);
+  const nextAction=report.asgard_tab_retained===true&&asgardStopped
+    ? "Вкладка Asgard оставлена открытой. На ней можно увидеть, что показал поиск. Трекер не проверялся."
+    : lookupAdvice(report.outcome);
   const attemptedWrite=needsLookupWriteReview(requestedWrite,report.sheet_write);
   const saved=requestedWrite&&["name_saved","review_note_saved"].includes(report.sheet_write||"");
   const receipt=requestedWrite&&report.sheet_write&&!attemptedWrite?sheetWriteLabels[report.sheet_write]:undefined;
@@ -57,7 +59,7 @@ export function lookupAdvice(outcome:string){
   if(outcome==="login_required"||outcome.endsWith("_navigation_unconfirmed"))return "Проверь вход в нужный сервис и адрес поиска. Затем повтори проверку той же строки.";
   if(outcome==="ambiguous_columns")return "Проверь заголовки в исходном листе: нужные столбцы должны определяться однозначно.";
   if(outcome==="asgard_search_filters_present")return "Очисти посторонние фильтры в форме «Заказы». Затем повтори проверку той же строки.";
-  if(outcome==="asgard_search_control_disabled"||outcome==="asgard_search_control_unconfirmed")return "Сверка остановилась на запуске поиска Asgard. Трекер не проверялся; таблица не изменена.";
+  if(outcome==="asgard_search_control_disabled"||outcome==="asgard_search_control_unconfirmed"||outcome==="asgard_search_state_changed")return "Сверка остановилась на запуске поиска Asgard. Трекер не проверялся; таблица не изменена.";
   if(outcome.startsWith("asgard_order_field_")||outcome==="asgard_search_form_unconfirmed"||
      outcome==="asgard_search_control_ambiguous"||outcome==="asgard_search_section_unconfirmed"){
     return "В «Источниках поиска» проверь, что выбран раздел Asgard «Заказы». Если адрес верный, форма могла измениться: строка осталась непроверенной.";

@@ -7,7 +7,7 @@ import {describeLookup,lookupAdvice,lookupComplete,needsLookupWriteReview} from 
 const activeInventoryChecks=new Set<string>();
 
 type SharedTab={id:string;title:string;url:string};
-type Lookup={outcome:string;source_row?:number;tracker_checked:boolean;blocked_source?:string;
+type Lookup={outcome:string;source_row?:number;tracker_checked:boolean;blocked_source?:string;asgard_tab_retained?:boolean;
   candidates_checked?:number;sheet_write?:string;products?:{ssku:string;title:string}[];ticket_url?:string};
 
 const labels:Record<string,string>={
@@ -25,6 +25,7 @@ const labels:Record<string,string>={
   asgard_search_section_unconfirmed:"Поле «Заказ» видно, но соседние поля не подтверждают раздел поиска заказов.",
   asgard_search_filters_present:"В поиске Asgard уже заполнены поля. Маления их не меняет.",
   asgard_search_control_ambiguous:"В разделе «Заказы» найдено несколько подходящих кнопок поиска.",
+  asgard_search_state_changed:"Форма Asgard изменилась после ввода. Сверка остановлена.",
   asgard_search_control_disabled:"Номер введён, но кнопка поиска Asgard осталась недоступна.",
   asgard_search_control_unconfirmed:"Номер введён, но запуск поиска Asgard не подтверждён.",
   asgard_results_unconfirmed:"Asgard не показал однозначную карточку заказа.",
