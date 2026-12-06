@@ -2,7 +2,7 @@ name: Windows installer
 
 on:
   push:
-    branches: ["main", "feat/desktop-shell", "codex/malenia-browser-evidence", "codex/malenia-shared-tab-read", "codex/malenia-anomaly-structured", "codex/malenia-inventory-access-draft", "codex/malenia-inventory-identification", "codex/malenia-direct-asgard-preview", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-inventory-design-preview"]
+    branches: ["main", "feat/desktop-shell", "codex/malenia-browser-evidence", "codex/malenia-shared-tab-read", "codex/malenia-anomaly-structured", "codex/malenia-inventory-access-draft", "codex/malenia-inventory-identification", "codex/malenia-direct-asgard-preview", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-inventory-design-preview", "codex/malenia-inventory-year-memory"]
     paths:
       - "agent/**"
       - "browser-extension/**"
@@ -192,7 +192,7 @@ jobs:
           retention-days: 14
 
       - name: Assemble one reviewed Windows preview package
-        if: github.ref == 'refs/heads/codex/malenia-inventory-design-preview'
+        if: (github.ref == 'refs/heads/codex/malenia-inventory-design-preview' || github.ref == 'refs/heads/codex/malenia-inventory-year-memory')
         shell: pwsh
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "malenia-design-preview"
@@ -200,16 +200,16 @@ jobs:
           $installers = @(Get-ChildItem -Path "desktop/src-tauri/target/release/bundle/nsis/*-setup.exe" -File)
           if ($installers.Count -ne 1) { throw "Expected exactly one verified setup file" }
           $manifest = Get-Content -LiteralPath "browser-extension/manifest.json" -Raw | ConvertFrom-Json
-          if ($manifest.version -ne "1.9.7") { throw "Unexpected Browser Bridge version" }
+          if ($manifest.version -ne "1.9.11") { throw "Unexpected Browser Bridge version" }
           Copy-Item -LiteralPath $installers[0].FullName -Destination $dir -ErrorAction Stop
-          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "malenia-browser-extension.zip") -Destination "$dir/Browser-Bridge-1.9.7.zip" -ErrorAction Stop
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP "malenia-browser-extension.zip") -Destination "$dir/Browser-Bridge-1.9.11.zip" -ErrorAction Stop
           Copy-Item -LiteralPath "docs/WINDOWS_WORKBENCH_PREVIEW_RU.md" -Destination "$dir/README-RU.md" -ErrorAction Stop
           $sums = Get-ChildItem -LiteralPath $dir -File | Sort-Object Name | ForEach-Object { "{0}  {1}" -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $_.Name }
           @("commit: $env:GITHUB_SHA", "Browser Bridge: $($manifest.version)", "", $sums) | Set-Content -LiteralPath "$dir/BUILD-INFO.txt" -Encoding utf8
           if (@(Get-ChildItem -LiteralPath $dir -File).Count -ne 4) { throw "Incomplete preview package" }
 
       - name: Upload designed workbench preview
-        if: github.ref == 'refs/heads/codex/malenia-inventory-design-preview'
+        if: (github.ref == 'refs/heads/codex/malenia-inventory-design-preview' || github.ref == 'refs/heads/codex/malenia-inventory-year-memory')
         uses: actions/upload-artifact@v4
         with:
           name: malenia-design-preview-win64

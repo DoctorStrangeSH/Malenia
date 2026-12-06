@@ -2,7 +2,7 @@ name: Desktop checks
 
 on:
   push:
-    branches: ["main", "feat/**", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-workbench-1", "codex/malenia-workbench-resume", "codex/malenia-workbench-lightweight", "codex/malenia-inventory-feedback", "codex/malenia-assistant-home", "codex/malenia-workspace-style"]
+    branches: ["main", "feat/**", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-workbench-1", "codex/malenia-workbench-resume", "codex/malenia-workbench-lightweight", "codex/malenia-inventory-feedback", "codex/malenia-assistant-home", "codex/malenia-workspace-style", "codex/malenia-inventory-year-memory"]
   pull_request:
     branches: ["main"]
 
@@ -55,6 +55,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/verify-asgard-orders-ui.cjs
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify automatic read-only Asgard to Tracker flow
+        shell: pwsh
+        env:
+          PYTHONPATH: agent
+        run: |
+          $env:NODE_PATH = "$env:RUNNER_TEMP/malenia-dom/node_modules"
+          python scripts/verify-inventory-autosearch.py
       - name: Test DataLens empty results with real React controls
         shell: pwsh
         run: |

@@ -164,6 +164,26 @@ def _inventory_day_from_title(title: str, rows: list[list[Any]], date_col: int |
         return None
 
 
+def validate_sheet_inventory_date(rows: list[list[Any]], title: str, supplied: object) -> str:
+    """Check a confirmed year against the fresh sheet before any order audit."""
+    if not isinstance(supplied, str):
+        raise ValueError("invalid_inventory_date")
+    try:
+        parsed = date.fromisoformat(supplied)
+        if parsed.isoformat() != supplied or not 1900 <= parsed.year <= 2199:
+            raise ValueError
+    except ValueError:
+        raise ValueError("invalid_inventory_date") from None
+    if not isinstance(rows, list) or len(rows) > 10000:
+        raise ValueError("inventa_row_limit")
+    header, columns = detect_header(rows)
+    resolved = _inventory_day_from_title(title, rows[header + 1:], columns.get("date"),
+                                         confirmed_year=parsed.year)
+    if resolved != supplied:
+        raise ValueError("inventory_year_conflict")
+    return supplied
+
+
 def analyze_inventa(rows: list[list[Any]], sheet_title: str = "", *,
                    audit_batch_limit: int = 0, audit_batch_offset: int = 0,
                    inventory_date: str | None = None, skip_found: bool = False) -> dict[str, Any]:

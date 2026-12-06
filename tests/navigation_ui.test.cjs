@@ -55,7 +55,7 @@ test('Google Sheets onboarding explains editor access and calls the native conne
   assert.match(app, /disconnect_google_sheets/);
   assert.match(app, /При запросе подтвердите доступ на редактирование/);
   assert.doesNotMatch(app, /write_google_sheet|update_google_sheet/);
-  assert.match(app, /Не найдена переданная вкладка Google Sheets/);
+  assert.match(app, /!sheetUrl\?<div className="work-empty">[^\n]*Передайте таблицу из браузера[^\n]*Использовать эту вкладку/);
   assert.doesNotMatch(app, /Проверить первый заказ|Проверить следующую партию/);
   assert.doesNotMatch(app, /1zPgIA_Au6J8_NEAPsTZo1TLkfFJYUTYKxtIwUWRHS30/);
 });
@@ -160,10 +160,10 @@ test('shared browser tabs can be removed locally only after confirmation',()=>{
 });
 
 test('whole-sheet review has one primary start and an explicit confirmed restart',()=>{
-  assert.match(app,/runner.start\(sheetUrl,clarifiedDate\)/);
+  assert.match(app,/onClick=\{\(\)=>void runner\.start\(sheetUrl,confirmedDate\)\}/);
   assert.match(app,/Начать проверку/);
   assert.match(app,/runner.pause\(\)/);
-  assert.match(app,/window.confirm\("Начать проверку выбранного листа заново/);
+  assert.match(app,/window\.confirm\("Начать проверку выбранного листа заново[^\n]*runner\.restart\(sheetUrl,confirmedDate\)/);
   assert.doesNotMatch(app,/check_first_inventa_order|checkFirstOrder|checkOrderBatch/);
   assert.match(app,/selectedSheet=\{selectedSheet\} onSelectSheet=\{setSelectedSheet\}/);
 });

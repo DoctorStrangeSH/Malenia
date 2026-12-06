@@ -47,8 +47,11 @@ def _lookup_asgard(source, row_number, search_url, browser, *, confirmed_year=No
                                             "browser_timeout", "unknown_action",
                                             "asgard_shared_tab_required", "asgard_shared_tab_changed",
                                             "asgard_order_field_unconfirmed", "asgard_order_field_missing", "asgard_order_field_ambiguous", "asgard_search_section_unconfirmed",
-                                            "asgard_search_filters_present", "asgard_search_control_ambiguous"}:
-        return done({**base, "outcome": error}, row)
+                                            "asgard_search_filters_present", "asgard_search_control_ambiguous",
+                                            "asgard_search_control_disabled", "asgard_search_control_unconfirmed",
+                                            "asgard_search_state_changed", "asgard_order_unconfirmed"}:
+        retained = error.startswith("asgard_") and result.get("asgard_tab_retained") is True
+        return done({**base, "outcome": error, **({"asgard_tab_retained": True} if retained else {})}, row)
     body = result.get("text")
     if isinstance(body, str) and BLOCKED.search(body):
         return done({**base, "outcome": "access_required"}, row)
