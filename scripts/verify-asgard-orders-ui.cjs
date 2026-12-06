@@ -18,6 +18,9 @@ async function fixture(kind){
      +(kind==="ambiguous-button"?'<button>Поиск</button><button>Найти</button>':
        ["enter","unhandled-enter","unsafe-sibling","manual-after-stop"].includes(kind)?'<button data-unsafe aria-label="Неизвестный значок"></button>':
        kind==="search-verb"?'<button data-search>Искать</button>':
+       kind==="outline-magnifier"?'<button data-search><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6"/><path d="M14.4 14.4L19 19"/></svg></button>':
+       kind==="search-testid"?'<button data-search><svg data-testid="SearchIcon"></svg></button>':
+       kind==="clear-icon"?'<button data-unsafe><svg><circle cx="10" cy="10" r="6"/><path d="M8 8L12 12"/><path d="M12 8L8 12"/></svg></button>':
        kind==="svg-title"?'<button data-search><svg><title>Найти заказы</title></svg></button>':
        ["sibling","ambiguous-sibling"].includes(kind)?'<div><button data-search title="Открыть панель поиска">Найти заказы</button></div>':
        ["delayed-enable","disabled"].includes(kind)?'<button aria-label="Поиск" disabled></button>':
@@ -41,7 +44,7 @@ async function fixture(kind){
       const submit=d.querySelector('form button');
       if(submit)submit.onclick=()=>calls.push("denied click");
    };
-   const button=d.querySelector('button[aria-label="Поиск"],button:has(svg),button[data-search]');
+   const button=d.querySelector('button[aria-label="Поиск"],button:not([data-unsafe]):has(svg),button[data-search]');
    button?.addEventListener("click",find);
    for(const el of d.querySelectorAll("[data-unsafe]"))el.onclick=()=>calls.push("unsafe click");
    if(kind==="delayed-enable")field.addEventListener("input",()=>dom.window.setTimeout(()=>{button.disabled=false;},400));
@@ -71,6 +74,7 @@ async function fixture(kind){
     dom=new JSDOM("<body></body>",{url,runScripts:"outside-only"});
     Object.defineProperty(dom.window.HTMLElement.prototype,"innerText",{get(){return this.textContent}});
     dom.window.HTMLElement.prototype.getClientRects=function(){return [{}]};
+    dom.window.SVGElement.prototype.getClientRects=function(){return [{}]};
     if(kind!=="late-hydration")paint(kind==="switch"?"returns":"orders");
     return {id:21};
    },
@@ -91,7 +95,7 @@ async function fixture(kind){
 }
 module.exports={fixture};
 if(require.main===module)(async()=>{
- for(const kind of ["plain","plain-non-root","switch","icon","search-verb","svg-title","sibling","delayed-enable","rerender","enter","denied-after","parallel-section","composite","late-hydration"]){
+ for(const kind of ["plain","plain-non-root","switch","icon","search-verb","outline-magnifier","search-testid","svg-title","sibling","delayed-enable","rerender","enter","denied-after","parallel-section","composite","late-hydration"]){
   const r=await fixture(kind);
   assert.deepEqual(r.calls,[...(kind==="switch"?["orders"]:[]),"Заказ","search"],kind);
   assert.equal(r.close,1);
@@ -105,12 +109,12 @@ if(require.main===module)(async()=>{
  }
  for(const [kind,error] of Object.entries({"disabled":"asgard_search_control_disabled",
        "unhandled-enter":"asgard_search_control_unconfirmed", "unsafe-sibling":"asgard_search_control_unconfirmed",
-       "manual-after-stop":"asgard_search_control_unconfirmed", "reset":"asgard_search_state_changed"})){
+       "manual-after-stop":"asgard_search_control_unconfirmed", "clear-icon":"asgard_search_control_unconfirmed", "reset":"asgard_search_state_changed"})){
   const r=await fixture(kind);
   assert.deepEqual(r.calls,kind==="manual-after-stop"?["Заказ","search"]:["Заказ"],kind);
   assert.equal(r.result.error,error,kind);
   assert.equal(r.result.asgard_tab_retained,true,kind);
   assert.equal(r.close,0,kind);
  }
- console.log("25 Asgard UI cases passed: exact Orders search, delayed control, safe diagnostics and no access-prompt interaction.");
+ console.log("28 Asgard UI cases passed: exact Orders search, delayed control, safe diagnostics and no access-prompt interaction.");
 })().catch(err=>{console.error(err);process.exitCode=1;});

@@ -391,6 +391,39 @@ const MaleniaBrowser = (() => {
       return {error:"asgard_search_filters_present"};
     const isSearchName = value => /^(Поиск|Искать|Найти|Найти заказ|Найти заказы|Поиск заказов|Найти по номеру заказа|Поиск по номеру заказа|Search|Search orders)$/i.test(clean(value));
     const boundary = 'form,section,fieldset,[role="tabpanel"],[role="main"],main';
+    const isMagnifier = svg => {
+      if(isSearchName(svg.getAttribute("aria-label")||svg.querySelector("title")?.textContent)||
+         svg.matches('[data-icon="search"],[data-testid="SearchIcon"],[data-testid="search-icon"],.lucide-search')||
+         [...svg.querySelectorAll('use')].some(use=>
+           /#(?:icon-)?search$/i.test(use.getAttribute("href")||use.getAttribute("xlink:href")||"")))return true;
+      // An unlabelled outline magnifier is one ring and one short, diagonal
+      // handle at the ring edge. Arbitrary SVGs, clear, plus and lock are
+      // not search controls. No screen coordinates or generic icon click.
+      const marks=[...svg.querySelectorAll("circle,line,path,ellipse,rect,polyline,polygon,use")];
+      if(marks.length!==2||marks.some(mark=>mark.closest('[transform]')))return false;
+      const ring=marks.find(mark=>mark.localName==="circle"),handle=marks.find(mark=>mark!==ring);
+      if(!ring||!handle)return false;
+      const read=(el,name)=>{
+        const value=el.getAttribute(name);
+        return value!==null&&/^-?\d+(?:\.\d+)?$/.test(value)?Number(value):NaN;
+      };
+      const cx=read(ring,"cx"),cy=read(ring,"cy"),r=read(ring,"r");
+      let points=handle.localName==="line"?["x1","y1","x2","y2"].map(name=>read(handle,name)):null;
+      if(handle.localName==="path"){
+        const m=(handle.getAttribute("d")||"").trim().match(/^M\s*(-?\d+(?:\.\d+)?)[ ,]+(-?\d+(?:\.\d+)?)\s*([lL])\s*(-?\d+(?:\.\d+)?)[ ,]+(-?\d+(?:\.\d+)?)$/);
+        if(m){points=[Number(m[1]),Number(m[2]),Number(m[4]),Number(m[5])];
+          if(m[3]==="l"){points[2]+=points[0];points[3]+=points[1];}
+        }
+      }
+      if(!(r>0)||!points||![cx,cy,...points].every(Number.isFinite))return false;
+      let [x1,y1,x2,y2]=points;
+      const distance=(x,y)=>Math.hypot(x-cx,y-cy);
+      if(distance(x1,y1)>distance(x2,y2))[x1,y1,x2,y2]=[x2,y2,x1,y1];
+      const dx=x2-x1,dy=y2-y1,length=Math.hypot(dx,dy),near=distance(x1,y1),far=distance(x2,y2);
+      return dx>0&&dy>0&&dx/dy>=0.6&&dx/dy<=1.67&&
+        x1>cx&&y1>cy&&near>=0.75*r&&near<=1.25*r&&far>=1.35*r&&
+        length>=0.3*r&&length<=1.55*r;
+    };
     const findButtons = () => {
       const members=inputs().filter(x=>region.contains(x));
       let found=[];
@@ -411,10 +444,8 @@ const MaleniaBrowser = (() => {
           if(text)return isSearchName(text);
           const title=clean(el.getAttribute("title"));
           if(title)return isSearchName(title);
-          return [...el.querySelectorAll('svg')].some(svg=>
-            isSearchName(svg.getAttribute("aria-label")||svg.querySelector("title")?.textContent)||
-            svg.matches('[data-icon="search"]')||[...svg.querySelectorAll('use')].some(use=>
-              /#(?:icon-)?search$/i.test(use.getAttribute("href")||use.getAttribute("xlink:href")||"")));
+          const icons=[...el.querySelectorAll('svg')].filter(svg=>!svg.closest('[hidden]')&&svg.getClientRects().length>0);
+          return icons.length===1&&isMagnifier(icons[0]);
         });
         found=buttons;
         if(buttons.length>1||scope.matches(boundary))break;

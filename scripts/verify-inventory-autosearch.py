@@ -31,6 +31,8 @@ with subprocess.Popen(["node", str(ROOT / "scripts/verify-inventory-autosearch.c
     try:
         for scenario, outcome, should_check in [
             ("search-verb", "exact_match", True),
+            ("outline-magnifier", "exact_match", True),
+            ("clear-icon", "asgard_search_control_unconfirmed", False),
             ("delayed-enable", "exact_match", True),
             ("unhandled-enter", "asgard_search_control_unconfirmed", False),
             ("denied-before", "access_required", False),
@@ -49,4 +51,4 @@ with subprocess.Popen(["node", str(ROOT / "scripts/verify-inventory-autosearch.c
         if bridge.wait(timeout=10) != 0:
             raise RuntimeError("Browser fixture process failed")
 
-print("4 automatic Asgard -> Tracker fixture scenarios: no manual click, no write, stop on missing evidence.")
+print("6 automatic Asgard -> Tracker fixture scenarios: no manual click, no write, stop on missing evidence.")
