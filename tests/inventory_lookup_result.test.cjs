@@ -46,3 +46,11 @@ test("failed search only claims the Asgard tab is open after a positive handoff"
   assert.equal(result.stages[1].text,"Поиск не запускался");
   assert.doesNotMatch(describeLookup(base,false).nextAction,/оставлена открытой/);
 });
+
+test("Asgard required-field rejection stays distinct from a missing order",()=>{
+  const result=describeLookup({outcome:"asgard_search_fields_required",tracker_checked:false,asgard_tab_retained:true},false);
+  assert.equal(result.complete,false);
+  assert.equal(result.stages[1].text,"Поиск не запускался");
+  assert.match(result.nextAction,/не принял введённый номер/);
+  assert.match(result.nextAction,/Вкладка оставлена открытой/);
+});

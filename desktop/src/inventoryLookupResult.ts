@@ -35,7 +35,9 @@ export function describeLookup(report:Evidence,requestedWrite:boolean){
   const trackerStopped=!complete&&(report.blocked_source==="tracker"||report.outcome.startsWith("tracker_")||asgardVerified);
   const asgardStopped=!asgardVerified&&!beforeSearch&&
     (report.blocked_source==="asgard"||report.outcome.startsWith("asgard_")||browserStops.has(report.outcome));
-  const nextAction=report.asgard_tab_retained===true&&asgardStopped
+  const nextAction=report.outcome==="asgard_search_fields_required"
+    ? (report.asgard_tab_retained===true?"Вкладка оставлена открытой. ":"")+"Asgard не принял введённый номер. Трекер не проверялся, таблица не изменена."
+    : report.asgard_tab_retained===true&&asgardStopped
     ? "Вкладка Asgard оставлена открытой. На ней можно увидеть, что показал поиск. Трекер не проверялся."
     : lookupAdvice(report.outcome);
   const attemptedWrite=needsLookupWriteReview(requestedWrite,report.sheet_write);

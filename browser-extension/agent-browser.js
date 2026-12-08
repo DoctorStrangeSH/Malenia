@@ -267,6 +267,13 @@ const MaleniaBrowser = (() => {
       action.searchParams.set(name,order);
       return {url:action.href};
     }
+    if (stage === "result") {
+      const validation = [...document.querySelectorAll('[role="alert"],[aria-live]')]
+        .filter(visible).map(el=>el.innerText);
+      if ([...validation,...body.split(/\r?\n/)].some(line=>
+          /^Заполните хотя бы одно поле(?: для поиска)?[.!]?$/i.test(clean(line))))
+        return {error:"asgard_search_fields_required"};
+    }
     if (stage === "result" && !body.split(/\r?\n/).some(line=>
         /^(?:RU[ \t]+)?Заказ[ \t]+[0-9]{8,20}$/i.test(line.trim()))) {
       if (!body.split(/\r?\n/).some(line=>/^Заказы$/i.test(clean(line))))
@@ -457,8 +464,14 @@ const MaleniaBrowser = (() => {
     if(!setter)return {error:"asgard_search_form_unconfirmed"};
     field.focus();
     setter.call(field,order);
-    field.dispatchEvent(new Event("input",{bubbles:true}));
+    // Match ordinary text editing semantics for controlled order filters.
+    field.dispatchEvent(new InputEvent("input", {
+      bubbles:true, composed:true, inputType:"insertText", data:order
+    }));
     field.dispatchEvent(new Event("change",{bubbles:true}));
+    // An ordinary click on Search leaves the input first. A scripted click
+    // does not move focus, so let blur-based forms commit before rechecking.
+    field.blur();
     // Controlled forms can enable or render the control only after a debounce.
     // Re-check the same page and form before every candidate click.
     let candidate;
@@ -501,7 +514,8 @@ const MaleniaBrowser = (() => {
     let handoff=false;
     const handoffOnStop=async(result,formUrl)=>{
       if(!["asgard_search_state_changed","asgard_search_control_ambiguous","asgard_search_control_disabled",
-           "asgard_search_control_unconfirmed","asgard_results_unconfirmed","asgard_order_unconfirmed"].includes(result?.error))
+           "asgard_search_control_unconfirmed","asgard_search_fields_required",
+           "asgard_results_unconfirmed","asgard_order_unconfirmed"].includes(result?.error))
         return result;
       try {
         const tabState=await chrome.tabs.get(tab.id);
@@ -571,7 +585,7 @@ const MaleniaBrowser = (() => {
           if(!search.error){
             await chrome.tabs.update(tab.id,{url:search.url});
             const result=await stage("result",search.url);
-            if(result.error||typeof result.text==="string")return result;
+            if(result.error||typeof result.text==="string")return await handoffOnStop(result,search.url);
             await chrome.tabs.update(tab.id,{url:result.url});
             return await stage("card",result.url);
           }
@@ -604,6 +618,7 @@ const MaleniaBrowser = (() => {
             const card=await stage("card",destination.href);
             return await handoffOnStop(card,actedFormUrl);
           }
+          if(result?.error==="asgard_search_fields_required")return await handoffOnStop(result,actedFormUrl);
           if(result?.text||["access_required","login_required"].includes(result?.error))return result;
         }while(Date.now()<until);
         return await handoffOnStop({error:acted.method==="enter"?
@@ -612,7 +627,7 @@ const MaleniaBrowser = (() => {
       if (search.error) return search;
       await chrome.tabs.update(tab.id,{url:search.url});
       const result = await stage("result",search.url);
-      if (result.error || typeof result.text === "string") return result;
+      if (result.error || typeof result.text === "string") return await handoffOnStop(result,search.url);
       await chrome.tabs.update(tab.id,{url:result.url});
       return await stage("card",result.url);
     } finally {

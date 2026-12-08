@@ -27,6 +27,7 @@ const labels:Record<string,string>={
   asgard_search_control_ambiguous:"В разделе «Заказы» найдено несколько подходящих кнопок поиска.",
   asgard_search_state_changed:"Форма Asgard изменилась после ввода. Сверка остановлена.",
   asgard_search_control_disabled:"Номер введён, но кнопка поиска Asgard осталась недоступна.",
+  asgard_search_fields_required:"Asgard отклонил поиск: «Заполните хотя бы одно поле для поиска». Результат по заказу неизвестен.",
   asgard_search_control_unconfirmed:"Номер введён, но запуск поиска Asgard не подтверждён.",
   asgard_results_unconfirmed:"Asgard не показал однозначную карточку заказа.",
   asgard_navigation_unconfirmed:"Asgard открыл другую страницу. Проверка не завершена.",

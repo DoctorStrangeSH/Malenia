@@ -42,7 +42,7 @@ class InventoryLookupTests(unittest.TestCase):
         self.browser.run.assert_not_called()
 
     def test_unconfirmed_search_never_advances_to_tracker(self):
-        for error in ("asgard_search_control_disabled", "asgard_search_control_unconfirmed", "asgard_search_state_changed"):
+        for error in ("asgard_search_control_disabled", "asgard_search_control_unconfirmed", "asgard_search_state_changed", "asgard_search_fields_required"):
             with self.subTest(error=error):
                 report = self.run_lookup(asgard={"error": error, "asgard_tab_retained": True})
                 self.assertEqual(report["outcome"], error)
