@@ -2,7 +2,7 @@ name: Windows installer
 
 on:
   push:
-    branches: ["main", "feat/desktop-shell", "codex/malenia-browser-evidence", "codex/malenia-shared-tab-read", "codex/malenia-anomaly-structured", "codex/malenia-inventory-access-draft", "codex/malenia-inventory-identification", "codex/malenia-direct-asgard-preview", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-inventory-design-preview", "codex/malenia-inventory-year-memory"]
+    branches: ["main", "feat/desktop-shell", "codex/malenia-browser-evidence", "codex/malenia-shared-tab-read", "codex/malenia-anomaly-structured", "codex/malenia-inventory-access-draft", "codex/malenia-inventory-identification", "codex/malenia-direct-asgard-preview", "codex/malenia-inventory-product-lookup", "codex/malenia-inventory-name-write", "codex/malenia-inventory-search-ui", "codex/malenia-inventory-live-tab", "codex/malenia-inventory-own-tabs", "codex/malenia-inventory-orders-form", "codex/malenia-inventory-design-preview", "codex/malenia-inventory-year-memory", "codex/malenia-order-diagnostics"]
     paths:
       - "agent/**"
       - "browser-extension/**"
@@ -44,7 +44,7 @@ jobs:
         run: python -m pip install --upgrade pip pyinstaller
 
       - name: Verify the read-only inventory lookup
-        if: startsWith(github.ref, 'refs/heads/codex/malenia-inventory-')
+        if: startsWith(github.ref, 'refs/heads/codex/malenia-inventory-') || github.ref == 'refs/heads/codex/malenia-order-diagnostics'
         env:
           PYTHONPATH: agent
         run: python -m unittest discover -s tests -p test_inventory_lookup.py -v
@@ -192,7 +192,7 @@ jobs:
           retention-days: 14
 
       - name: Assemble one reviewed Windows preview package
-        if: (github.ref == 'refs/heads/codex/malenia-inventory-design-preview' || github.ref == 'refs/heads/codex/malenia-inventory-year-memory')
+        if: (github.ref == 'refs/heads/codex/malenia-inventory-design-preview' || github.ref == 'refs/heads/codex/malenia-inventory-year-memory' || github.ref == 'refs/heads/codex/malenia-order-diagnostics')
         shell: pwsh
         run: |
           $dir = Join-Path $env:RUNNER_TEMP "malenia-design-preview"
@@ -209,7 +209,7 @@ jobs:
           if (@(Get-ChildItem -LiteralPath $dir -File).Count -ne 4) { throw "Incomplete preview package" }
 
       - name: Upload designed workbench preview
-        if: (github.ref == 'refs/heads/codex/malenia-inventory-design-preview' || github.ref == 'refs/heads/codex/malenia-inventory-year-memory')
+        if: (github.ref == 'refs/heads/codex/malenia-inventory-design-preview' || github.ref == 'refs/heads/codex/malenia-inventory-year-memory' || github.ref == 'refs/heads/codex/malenia-order-diagnostics')
         uses: actions/upload-artifact@v4
         with:
           name: malenia-design-preview-win64
