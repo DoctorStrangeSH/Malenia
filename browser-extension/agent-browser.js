@@ -464,7 +464,10 @@ const MaleniaBrowser = (() => {
     if(!setter)return {error:"asgard_search_form_unconfirmed"};
     field.focus();
     setter.call(field,order);
-    field.dispatchEvent(new Event("input",{bubbles:true}));
+    // Match ordinary text editing semantics for controlled order filters.
+    field.dispatchEvent(new InputEvent("input", {
+      bubbles:true, composed:true, inputType:"insertText", data:order
+    }));
     field.dispatchEvent(new Event("change",{bubbles:true}));
     // An ordinary click on Search leaves the input first. A scripted click
     // does not move focus, so let blur-based forms commit before rechecking.
