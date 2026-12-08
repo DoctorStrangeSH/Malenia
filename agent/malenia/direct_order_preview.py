@@ -49,6 +49,7 @@ def _lookup_asgard(source, row_number, search_url, browser, *, confirmed_year=No
                                             "asgard_order_field_unconfirmed", "asgard_order_field_missing", "asgard_order_field_ambiguous", "asgard_search_section_unconfirmed",
                                             "asgard_search_filters_present", "asgard_search_control_ambiguous",
                                             "asgard_search_control_disabled", "asgard_search_control_unconfirmed",
+                                            "asgard_search_fields_required",
                                             "asgard_search_state_changed", "asgard_order_unconfirmed"}:
         retained = error.startswith("asgard_") and result.get("asgard_tab_retained") is True
         return done({**base, "outcome": error, **({"asgard_tab_retained": True} if retained else {})}, row)
