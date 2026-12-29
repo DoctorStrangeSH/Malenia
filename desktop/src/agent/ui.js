@@ -51,7 +51,8 @@ export function input(label, type = "text", value = "") {
 
 let timer;
 export function toast(text) {
-  const status = document.getElementById("toast");
+  // Body siblings are inert and behind the backdrop while a dialog is open.
+  const status = modal.open ? modal.querySelector(".dialog-notice") : document.getElementById("toast");
   status.textContent = text;
   status.hidden = false;
   clearTimeout(timer);
@@ -70,7 +71,7 @@ export function dialog(title, ...parts) {
   const head = h("h2", "", title);
   head.id = "dialog-title";
   modal.replaceChildren(div("dialog-frame", div("dialog-head", head, tool("Закрыть", "X", closeDialog)),
-    div("dialog-body", ...parts)));
+    Object.assign(div("dialog-notice"), {hidden:true, role:"status"}), div("dialog-body", ...parts)));
   if (!modal.open) modal.showModal();
   modal.querySelector(".dialog-body").scrollTop = 0;
   modal.querySelector("[autofocus]")?.focus();
@@ -89,7 +90,7 @@ export function confirmDialog(title, message, action, callback) {
 export function popup(target, ...items) {
   const menu = div("popup", ...items);
   menu.setAttribute("popover", "auto");
-  document.body.append(menu);
+  (target.closest("dialog") || document.body).append(menu);
   menu.addEventListener("toggle", () => {
     if (!menu.matches(":popover-open")) menu.remove();
   });

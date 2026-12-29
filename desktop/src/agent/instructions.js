@@ -92,6 +92,7 @@ export function library(state, refresh, draftText) {
     dialog(item ? "Изменить инструкцию" : "Новая инструкция", h("label","field","Название",title),
       h("label","field","Инструкция",steps), error, div("actions", btn("Отмена",null,show), save));
   }
+  if (state.starting) return toast("Маления запускается…");
   if (state.unavailable) return toast("Перезапустите локальный агент.");
   if (draftText) editor(null, draftText);
   else show();

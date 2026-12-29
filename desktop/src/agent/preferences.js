@@ -64,7 +64,7 @@ export function settings(state, refresh, tab = "key") {
     try {
       state.status = await api(action, payload);
       refresh();
-      if (content.isConnected || action === "remove") {
+      if (content.isConnected) {
         if (done) closeDialog();
         else settings(state, refresh, tab);
       }
@@ -72,7 +72,7 @@ export function settings(state, refresh, tab = "key") {
     } catch (e) {
       buttons.forEach(b => b.disabled = false);
       error.textContent = String(e);
-      if (!content.isConnected) { closeDialog(); toast(String(e)); }
+      if (!content.isConnected) toast(String(e));
     }
   }
 
@@ -124,7 +124,12 @@ export function settings(state, refresh, tab = "key") {
           perform("check", {model:prefs.model}, "Доступ к модели подтверждён")),
         btn("Удалить ключ", "Trash2", () =>
           confirmDialog("Удалить ключ?", "Ключ исчезнет с этого компьютера. Чаты и счётчик расходов сохранятся.",
-            "Удалить", () => perform("remove", {}, "Ключ удалён")), "btn plain-danger")));
+            "Удалить", async () => {
+              state.status = await api("remove");
+              refresh();
+              if (document.querySelector(".dialog[open] .danger")) settings(state, refresh);
+              toast("Ключ удалён");
+            }), "btn plain-danger")));
     } else key.autofocus = true;
     content.append(h("label","field", a.connected ? "Заменить ключ API" : "Ключ OpenAI API",div("secret",key,visibility)),
       external("Создать ключ в OpenAI", "https://platform.openai.com/api-keys"),

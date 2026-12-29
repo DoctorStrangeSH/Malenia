@@ -34,7 +34,10 @@ fs.mkdirSync(output,{recursive:true});
          window.lastMessage=payload;
          if(window.failOnce){window.failOnce=false;throw "Нет связи с OpenAI";}
          status.spent+=.0012;
-         return {...status,answer:"## План на неделю\\n\\n1. Выберите три цели.\\n2. Разделите работу на этапы.\\n\\n**Готово** <img src=x onerror=alert(1)>".replaceAll("\\n","\n"),calculations:1};
+         const answer = payload.messages.length > 1 ?
+           "Проверка разметки <img src=x onerror=alert(1)>" :
+           "## План на неделю\n\n1. **Понедельник.** Встретьтесь с командой и выберите три цели.\n2. **Вторник и среда.** Соберите данные и подготовьте черновик.\n3. **Четверг.** На второй встрече обсудите правки.\n4. **Пятница.** Отправьте готовый отчёт и подведите итоги.";
+         return {...status,answer,calculations:0};
        }
        return {...status};
      }};
@@ -46,7 +49,7 @@ fs.mkdirSync(output,{recursive:true});
      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
        document.querySelector(".composer").getBoundingClientRect().right<=innerWidth &&
        document.querySelector(".composer").getBoundingClientRect().bottom<=innerHeight), name+" overflow");
-     await page.screenshot({path:path.join(output,name+".png")});
+     await page.screenshot({path:path.join(output,name+".png"),animations:"disabled"});
    };
    await page.goto("http://127.0.0.1:4173");
    await byName("Подключить OpenAI").waitFor();
@@ -57,6 +60,8 @@ fs.mkdirSync(output,{recursive:true});
    }
    await click("Подключить OpenAI");
    await capture("settings");
+   await page.locator("dialog .model-btn").click();
+   await page.locator("dialog .model-option").first().click();
    await page.getByLabel("Ключ OpenAI API",{exact:true}).fill("only-a-test-value");
    await click("Проверить и сохранить");
    await byName("OpenAI").waitFor();
@@ -82,12 +87,13 @@ fs.mkdirSync(output,{recursive:true});
    await page.locator("input[type=file]").setInputFiles({name:"notes.txt",mimeType:"text/plain",buffer:Buffer.from("Две встречи")});
    await page.locator(".chip").getByText("notes.txt").waitFor();
    await click("Отправить");
-   await page.locator(".markdown strong").waitFor();
-   assert.equal(await page.locator(".markdown img").count(),0);
+   await page.locator(".markdown strong").first().waitFor();
+
    const payload=await page.evaluate(()=>window.lastMessage);
    assert.equal(payload.model,"gpt-5.4");
    assert.equal(payload.instructions,"Следуй инструкции 999");
    assert.match(payload.messages[0].content,/Две встречи/);
+   await page.locator("#toast").waitFor({state:"hidden"});
    await capture("conversation");
    await click("Тёмная тема");
    await capture("conversation-dark");
@@ -96,6 +102,8 @@ fs.mkdirSync(output,{recursive:true});
    await msg.press("Enter");
    await click("Повторить");
    await page.waitForFunction(()=>document.querySelectorAll(".answer").length===2);
+   assert.equal(await page.locator(".markdown img").count(),0);
+   assert.match(await page.locator(".markdown").last().innerText(),/onerror=alert/);
    await click("Временный чат");
    await msg.fill("Временная заметка");
    await msg.press("Enter");

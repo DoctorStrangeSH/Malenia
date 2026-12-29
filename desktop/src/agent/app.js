@@ -195,6 +195,9 @@ async function openChat(id) {
 }
 function switchChat(chat) {
   if (state.chat.id === chat.id) return;
+  if (!state.chat.private && !state.chat.messages.length && (field.value.trim() || file)) {
+    return confirmDialog("Закрыть черновик?", "Текст и вложение ещё не отправлены. При переходе они исчезнут.", "Закрыть", () => activate(chat));
+  }
   if (state.chat.private && (state.chat.messages.length || field.value || file)) {
     if (state.pending?.chat === state.chat) return toast("Остановите ответ перед выходом из временного чата.");
     return confirmDialog("Закрыть временный чат?", "Сообщения не сохранятся в истории.", "Закрыть", () => activate(chat));
@@ -206,6 +209,7 @@ function activate(chat) {
   if (!current.private && current.messages.length && (field.value || file)) drafts.set(current.id,{text:field.value,file});
   else drafts.delete(current.id);
   state.chat = chat;
+  visibleTurns = 60;
   field.value = drafts.get(chat.id)?.text || "";
   file = drafts.get(chat.id)?.file || null;
   problem.replaceChildren();
@@ -289,10 +293,20 @@ function bubble(msg, last) {
     last && !state.pending ? btn("Повторить","RotateCcw",() => send("retry"),"link") : null));
   return div(user ? "turn user" : "turn answer", user ? null : mark(),content);
 }
+let visibleTurns = 60;
 function renderChat() {
   const chat = state.chat;
   workspace.classList.toggle("talking",chat.messages.length > 0);
-  transcript.replaceChildren(...chat.messages.map((m,i) => bubble(m,i === chat.messages.length - 1)));
+  const recent = chat.messages.slice(-visibleTurns);
+  transcript.replaceChildren(...recent.map((m,i) => bubble(m,i === recent.length - 1)));
+  if (recent.length < chat.messages.length) {
+    transcript.prepend(btn("Предыдущие сообщения", null, () => {
+      const bottom = transcript.scrollHeight - transcript.scrollTop;
+      visibleTurns += 60;
+      renderChat();
+      transcript.scrollTop = transcript.scrollHeight - bottom;
+    }, "btn earlier"));
+  }
   if (state.pending?.chat === chat) transcript.append(div("turn pending",mark(),div("dots"),
     state.pending.stopped ? "Останавливаю…" : "Думаю…"));
   if (chat.private && !chat.messages.length) problem.replaceChildren(
@@ -335,7 +349,7 @@ async function send(mode) {
   catch(e) { toast(e.message); return; }
   const turn = {id:crypto.randomUUID(),chat,model:prefs.model};
   state.pending = turn;
-  if (!chat.title) chat.title = (msg.file?.name || msg.text).replace(/\s+/g," ").slice(0,70);
+  if (!chat.title) chat.title = (field.value.trim() || msg.file?.name || msg.text).replace(/\s+/g," ").slice(0,70);
   if (!retry) {
     chat.messages.push(msg);
     field.value = "";
@@ -387,7 +401,9 @@ async function start(retry) {
         await new Promise(resolve => setTimeout(resolve,250));
       }
     }
-    state.skills = (await invoke("get_skills")).skills.sort((a,b) => Number(a.builtin) - Number(b.builtin));
+    const {skills} = await invoke("get_skills");
+    state.skills = skills.filter(item => !(item.builtin && item.id === "order-review"))
+      .sort((a,b) => Number(a.builtin) - Number(b.builtin));
   } catch {
     state.unavailable = true;
     problem.replaceChildren(h("span","error","Локальный агент недоступен. Перезапустите его кнопкой вверху."));
