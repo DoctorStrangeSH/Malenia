@@ -49,10 +49,12 @@ export function input(label, type = "text", value = "") {
   return item;
 }
 
-let timer;
+let timer, previousToast;
 export function toast(text) {
   // Body siblings are inert and behind the backdrop while a dialog is open.
   const status = modal.open ? modal.querySelector(".dialog-notice") : document.getElementById("toast");
+  if (previousToast) previousToast.hidden = true;
+  previousToast = status;
   status.textContent = text;
   status.hidden = false;
   clearTimeout(timer);
