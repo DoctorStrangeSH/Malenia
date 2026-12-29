@@ -52,6 +52,21 @@ class FakeGoogleSheets:
 
 
 class LocalApiTests(unittest.TestCase):
+    def test_cloud_actions_require_local_auth_and_hide_internal_errors(self):
+        from unittest.mock import patch
+        path = "/v1/openai/"
+        with patch("malenia.server.OpenAIAgent.action", return_value={"connected": False}) as run:
+            self.assertEqual(self.api(path + "status", {}, authenticated=False)[0], 401)
+            self.assertEqual(self.api(path + "other", {})[0], 404)
+            run.assert_not_called()
+            self.assertEqual(self.api(path + "status", {}), (200, {"connected": False}))
+            run.assert_called_once_with("status", {})
+            run.side_effect = RuntimeError("sensitive exception")
+            code, result = self.api(path + "save", {"key": "test-key"})
+            self.assertEqual(code, 500)
+            self.assertNotIn("sensitive", str(result))
+            self.assertNotIn("test-key", str(result))
+
     def test_cancel_browser_audit_requires_auth_and_unblocks_new_request(self):
         job=self.store.request_browser_audit()
         self.store.claim_browser_audit()
@@ -292,6 +307,12 @@ class LocalApiTests(unittest.TestCase):
         code, result = self.api("/v1/skills/draft", draft)
         self.assertEqual(code, 200)
         self.assertEqual(result["skill"]["status"], "draft")
+        edit = {"id": identity, "title": "Письма", "instructions": "Шаг " * 400}
+        code, edited = self.api("/v1/skills/edit", edit)
+        self.assertEqual(code, 200)
+        self.assertEqual(edited["skill"]["status"], "draft")
+        self.assertEqual(edited["skill"]["title"], "Письма")
+        self.assertEqual(self.api("/v1/skills/edit", {**edit, "id": "order-review"})[0], 422)
         self.assertEqual(self.api("/v1/skills/feedback",
             {"request_id": str(uuid4()), "skill_id": identity, "helpful": True})[0], 422)
         code, approved = self.api("/v1/skills/approve", {"id": identity})
@@ -511,7 +532,7 @@ class LocalApiTests(unittest.TestCase):
         self.assertEqual(self.api("/v1/runtime", authenticated=False)[0], 401)
         code, runtime = self.api("/v1/runtime")
         self.assertEqual(code, 200)
-        self.assertEqual(runtime["release"], "0.8.2")
+        self.assertEqual(runtime["release"], "0.17.0")
         self.assertEqual(runtime["protocol"], 1)
         self.assertIn("task_idempotency", runtime["capabilities"])
         self.assertIn("google_sheets_editor_approval", runtime["capabilities"])
@@ -570,7 +591,7 @@ class LocalApiTests(unittest.TestCase):
             payload = json.loads(response.read())
         self.assertEqual(payload["status"], "ok")
         self.assertEqual(payload["service"], "malenia-agent")
-        self.assertEqual(payload["version"], "0.8.2")
+        self.assertEqual(payload["version"], "0.17.0")
 
     def test_private_endpoint_rejects_missing_token(self):
         with self.assertRaises(HTTPError) as error:

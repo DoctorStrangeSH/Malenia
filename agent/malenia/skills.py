@@ -110,6 +110,20 @@ class SkillRegistry:
                                 (skill_id,)).fetchone()
         return {**dict(record), "builtin": False} if record else None
 
+    def edit(self, skill_id: str, title: str, instructions: str) -> dict[str, Any]:
+        if not all(isinstance(item, str) for item in (skill_id, title, instructions)):
+            raise SkillError("invalid_skill_payload")
+        title, instructions = title.strip(), instructions.strip()
+        self._validate(title, instructions[:200], instructions, title)
+        with self.store._session() as db:
+            if not db.execute(
+                """UPDATE assistant_skills SET title=?, instructions=?, description=?,
+                   terms=?, updated_at=? WHERE id=?""",
+                (title, instructions, instructions[:200], title, _now(), skill_id)
+            ).rowcount:
+                raise SkillError("skill_not_found")
+        return self.get(skill_id)
+
     def approve(self, skill_id: str) -> dict[str, Any]:
         if not isinstance(skill_id, str):
             raise SkillError("invalid_skill_id")

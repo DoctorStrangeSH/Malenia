@@ -1,3 +1,10 @@
+## 2026-12-30 — Malenia 0.17.0, OpenAI desktop agent
+
+This build uses the mainline Windows packaging and app identity. Version 0.17.0 follows the separate 0.16.2 workbench previews. The latest owner request permits a new agent-only product. Preserve those preview branches and the on-disk databases. The current entry is desktop/src/main.tsx → agent/app.js. The older React workbench remains out of the bundle. The old browser resources are still packaged for upgrade compatibility. No inventory traversal or connector polling occurs on chat launch.
+
+Use authenticated openai_action → POST /v1/openai/{status,check,save,remove,chat,cancel,budget}. Only the Python agent calls the fixed OpenAI HTTPS endpoint, with a Credential Manager secret, no redirect, no automatic retries and store disabled. The model tool is a bounded arithmetic operation with no code execution. Never add keys to chats, logs or fixtures. Recheck standard text rates when updating models. The cumulative local guard cannot reconcile lost replies or spend outside Malenia. History is in WebView IndexedDB. Reviewed instructions remain in SQLite. End-to-end tests use a mocked Tauri interface and API unit tests use fake HTTPS.
+
+
 ## 2026-11-17 — 0.7.3 / Bridge 1.6.35: owner-approved FF search-group decision
 
 Owner on Bridge 1.6.34 supplies an exact BARCODE search returning twelve rows (two return IDs), all “Принят на фф”, and explicitly says to write “В работе” plus comment “Принят на ФФ”. This supersedes the previous requirement to prove a matching cargo heading/card history for a uniform FF search list. The 1.6.33 external-order fallback did not solve this barcode-group case.

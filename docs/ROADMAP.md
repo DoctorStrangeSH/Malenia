@@ -1,3 +1,9 @@
+# Актуальное направление · 30 декабря 2026
+
+Маления 0.17.0 открывает единый чат с агентом OpenAI. В нём доступны выбор модели, история, временный режим, библиотека инструкций и оценка расходов. Старые рабочие модули сохранены для совместимости, интерфейс их не вызывает.
+
+## Архив решений
+
 # Product direction — 2026-11-16
 
 Маления is a general work assistant, with many future functions. Inventory reconciliation is one tool and must not become the product's default or primary identity. This is the user's explicit correction.

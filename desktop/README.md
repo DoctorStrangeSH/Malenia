@@ -1,18 +1,8 @@
-# Malenia Desktop 0.3.0
+# Malenia Desktop 0.17.0
 
-React + Vite frontend and Tauri 2 host for the local Python Agent Runtime.
+The Tauri 2 shell starts a bundled Python agent on a private loopback channel. The desktop entry uses native DOM modules, bundled Manrope fonts and Lucide icons. Only the OpenAI agent UI is included by Vite. Older React screens are retained for regression checks.
 
-## Current capabilities
-
-- Dark Russian-language desktop dashboard.
-- Start and stop the Python agent from the Tauri shell.
-- Resource snapshot: physical RAM, sampled CPU utilization and logical processor count.
-- List and filter queued tasks.
-- Create and cancel pending tasks.
-- Recent local activity events.
-- Browser page shows only tabs explicitly shared by the user through the Browser Bridge preview.
-
-Tasks are persisted in SQLite by the Python runtime. **They are queued only; this version does not execute them.**
+From this directory use **npm install**, **npm run build**, then **npm run tauri -- dev** on Windows. The installer workflow bundles the agent before building NSIS. From the repository root, run **node scripts/verify-desktop-ui.cjs** after building the frontend and installing Playwright and its Chromium. No key is required for tests.
 
 ## Windows prerequisites
 

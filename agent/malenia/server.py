@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import __version__
 from .ai import OllamaClient, AIError
+from .openai_agent import OpenAIAgent, OpenAIError
 from .knowledge import KnowledgeBase, KnowledgeError
 from .skills import SkillRegistry, SkillError
 from .google_sheets import GoogleSheetsConnector, GoogleSheetsError
@@ -45,6 +46,7 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
     inbox = permissions if permissions is not None else PermissionInbox(PermissionGate(store))
     knowledge = KnowledgeBase(store)
     skills = SkillRegistry(store)
+    assistant = OpenAIAgent(store)
     ai_client = ai if ai is not None else OllamaClient()
     ai_client.knowledge = knowledge
     ai_client.skills = skills
@@ -133,7 +135,7 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
 
             if parsed.path == "/v1/runtime":
                 self._send(200, {"release": __version__, "protocol": 1,
-                    "capabilities": ["local_chat", "task_idempotency", "explicit_knowledge", "knowledge_only", "public_search", "google_sheets_editor_approval", "order_preview", "order_batch_preview", "reviewed_skills"]})
+                    "capabilities": ["openai_agent", "local_chat", "task_idempotency", "explicit_knowledge", "knowledge_only", "public_search", "google_sheets_editor_approval", "order_preview", "order_batch_preview", "reviewed_skills"]})
             elif parsed.path == "/v1/knowledge":
                 self._send(200, {"records": knowledge.list()})
             elif parsed.path == "/v1/skills":
@@ -195,6 +197,25 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
             if not self._require_access():
                 return
             parsed = urlsplit(self.path)
+
+            if parsed.path.startswith("/v1/openai/"):
+                action = parsed.path.removeprefix("/v1/openai/")
+                if action not in {"status", "check", "save", "remove", "chat", "cancel", "budget"}:
+                    self._send(404, {"error": "Неизвестная команда"})
+                    return
+                payload = self._read_json(256 * 1024 if action == "chat" else 4096)
+                if payload is None:
+                    return
+                try:
+                    result = assistant.action(action, payload)
+                except OpenAIError as error:
+                    self._send(422, {"error": str(error)})
+                except Exception:
+                    # Do not echo request details or upstream exceptions to the shell.
+                    self._send(500, {"error": "Сбой агента. Проверьте подключение в настройках."})
+                else:
+                    self._send(200, result)
+                return
 
             if parsed.path == "/v1/browser/audit-cancel":
                 payload = self._read_json(1024)
@@ -512,9 +533,9 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                     self._send(error.status, {"error": error.code})
                 return
 
-            if parsed.path in ("/v1/skills/draft", "/v1/skills/approve",
+            if parsed.path in ("/v1/skills/draft", "/v1/skills/edit", "/v1/skills/approve",
                                "/v1/skills/delete", "/v1/skills/feedback"):
-                payload = self._read_json(4096)
+                payload = self._read_json(16 * 1024)
                 if payload is None:
                     return
                 try:
@@ -526,6 +547,11 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                             payload["request_id"], payload["title"],
                             payload["description"], payload["instructions"],
                             payload["terms"])}
+                    elif parsed.path.endswith("/edit"):
+                        if set(payload) != {"id", "title", "instructions"}:
+                            raise SkillError("invalid_skill_payload")
+                        result = {"skill": skills.edit(payload["id"], payload["title"],
+                                                       payload["instructions"])}
                     elif parsed.path.endswith("/feedback"):
                         if set(payload) != {"request_id", "skill_id", "helpful"}:
                             raise SkillError("invalid_skill_payload")

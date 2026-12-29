@@ -10,157 +10,108 @@ const output=path.resolve(process.env.RUNNER_TEMP||".","malenia-ui");
 fs.mkdirSync(output,{recursive:true});
 (async()=>{
  let browser;
- try{
-  for(let i=0;i<100;i++){try{if((await fetch("http://127.0.0.1:4173")).ok)break;}catch{} await new Promise(r=>setTimeout(r,100));}
-  browser=await chromium.launch({headless:true});
-  const page=await browser.newPage({viewport:{width:1440,height:1000}});
-  const errors=[];page.on("pageerror",e=>errors.push(String(e)));
-  await page.addInitScript(()=>{
-   const base="https://docs.google.com/spreadsheets/d/demo/edit";
-   const state=window.__uiMock={running:false,authorized:false,extensionId:null,skills:Array.from({length:1000},(_,i)=>({id:"rule-"+i,title:"Правило "+i,terms:"",description:"",instructions:"Шаг "+i,status:"approved",builtin:false})),calls:[],job:null};
-   window.__TAURI_INTERNALS__={invoke:async(command,args)=>{
-    state.calls.push({command,args});
-    if(command==="start_agent"){state.running=true;return "Маления запущена";}
-    if(command==="get_dashboard"){
-     if(!state.running)throw "Агент не запущен";
-     return {running:true,resources:{used_memory_percent:25,available_memory_bytes:8000000000,total_memory_bytes:16000000000,cpu_usage_percent:1,logical_processors:8,mode:"normal",recommended_parallel_jobs:1},tasks:[],events:[],permissions:[],browser_audit:null,browser_audit_job:state.job,browser_tabs:[
-      {id:"sheet",url:base+"?gid=1",title:"ИНВента",shared_at:"2026-11-16"},
-      {id:"dl",url:"https://datalens.yandex-team.ru/demo",title:"Заказы",shared_at:"2026-11-16"},
-      {id:"as",url:"https://asgard.market.yandex-team.ru/returnBox/search",title:"Asgard",shared_at:"2026-11-16"}]};
-    }
-    if(command==="get_google_sheets_status")return {connected:state.authorized,status:state.authorized?"authorized":"not_connected",error:null};
-    if(command==="connect_google_sheets"){state.authorized=true;return "Google подключён";}
-    if(command==="analyze_active_inventa")return {source:{spreadsheet_title:"ИНВента",sheet_title:args.spreadsheetUrl.endsWith("2")?"16.11.2026":"15.11.2026",available_sheets:[{id:1,title:"15.11.2026"},{id:2,title:"16.11.2026"}]},analysis:{sheet_inventory_date:args.spreadsheetUrl.endsWith("2")?"2026-11-16":"2026-11-15",rows_analyzed:40,status_counts:{"Найден":20},duplicate_order_ids:[],invalid_date_rows:[],invalid_cost_rows:[],missing_ticket_rows:[],missing_required:{}}};
-    if(command==="check_inventa_order_batch"){state.job={job_id:"ui-job",status:"pending"};return {job:state.job,queued_orders:20,eligible_orders:20,batch_start:0,batch_end:20,remaining_orders:0};}
-    if(command==="cancel_browser_audit"){state.job=null;return {};}
-    if(command==="reset_inventa_order_batch")return {};
-    if(command==="get_browser_bridge_setup")return {available:true,saved_extension_id:state.extensionId};
-    if(command==="open_browser_extension_folder")return null;
-    if(command==="register_browser_bridge"){state.extensionId=args.extensionId;return null;}
-    if(command==="get_ai_status")return {available:true,models:["qwen3:8b"]};
-    if(command==="chat_ai")return {message:{role:"assistant",content:args.messages.at(-1).content.includes("Следуй инструкции")?"Пришлите номер обращения.":"Вот план работы по вашей задаче."},model:"qwen3:8b"};
-    if(command==="get_skills")return {skills:state.skills};
-    if(command==="skill_action"){
-      if(args.action==="draft")state.skills.push({...args.payload,id:args.payload.request_id,status:"draft"});
-      if(args.action==="approve")state.skills.find(x=>x.id===args.payload.id).status="approved";
-      return {};
-    }
-    if(command==="get_knowledge")return {records:[]};
-    // Non-workflow screens can ask for optional status data.
-    return {available:true,models:["qwen3:8b"],items:[],entries:[],skills:[]};
-   }};
-  });
-  await page.goto("http://127.0.0.1:4173");
-  await page.getByRole("heading",{name:"Ассистент",exact:true}).waitFor();
-  assert.equal(await page.getByLabel("Таблица и лист").count(),0);
-  await page.screenshot({path:path.join(output,"01-first-launch.png"),fullPage:true});
-  await page.getByRole("button",{name:"Запустить Малению",exact:true}).click();
-  await page.locator(".connection-banner").waitFor({state:"detached"});
-  const mainNav=page.getByRole("navigation",{name:"Основные разделы"});
-  assert.deepEqual(await mainNav.getByRole("button").allTextContents(),["Ассистент","Инструменты","Инструкции","Подключения"]);
-  await page.getByLabel("Сообщение",{exact:true}).fill("Помоги составить план рабочего дня");
-  await page.getByRole("button",{name:"Отправить",exact:true}).click();
-  await page.getByText("Вот план работы по вашей задаче.",{exact:true}).waitFor();
-  await page.getByLabel("Сообщение",{exact:true}).fill("Несохранённый черновик");
-  const openInventory=async()=>{
-    await mainNav.getByRole("button",{name:"Инструменты",exact:true}).click();
-    await page.getByRole("button",{name:/^Инвентаризация/}).click();
-  };
-  await mainNav.getByRole("button",{name:"Инструменты",exact:true}).click();
-  assert.equal(await page.locator(".tool-row").count(),1);
-  await mainNav.getByRole("button",{name:"Инструкции",exact:true}).click();
-  await page.getByText("1–20 из 1000").waitFor();
-  await page.getByRole("button",{name:"Далее",exact:true}).click();
-  await page.getByText("21–40 из 1000").waitFor();
-  await page.getByLabel("Поиск инструкций").fill("Шаг 997");
-  await page.getByRole("button",{name:/Правило 997/}).click();
-  await page.getByRole("dialog").getByText("Шаг 997").waitFor();
-  await page.keyboard.press("Escape");
-  await page.getByRole("button",{name:"Написать инструкцию"}).click();
-  await page.getByLabel("Название",{exact:true}).fill("Аномалии");
-  await page.getByLabel("Инструкция",{exact:true}).fill("Сначала запроси номер обращения.");
-  await page.getByRole("button",{name:"Сохранить черновик"}).click();
-  await page.getByText("Черновик сохранён. Проверьте его и утвердите.").waitFor();
-  const saved=await page.evaluate(()=>window.__uiMock.calls.find(x=>x.command==="skill_action").args.payload);
-  await page.getByRole("button",{name:"Утвердить",exact:true}).click();
-  await page.getByRole("button",{name:"Применить в чате"}).click();
-  await page.locator(".instruction-chip").getByText("Аномалии").waitFor();
-  assert.equal(await page.getByLabel("Сообщение",{exact:true}).inputValue(),"Несохранённый черновик");
-  await page.getByRole("button",{name:"Отправить",exact:true}).click();
-  await page.getByText("Пришлите номер обращения.",{exact:true}).waitFor();
-  assert.match(await page.evaluate(()=>window.__uiMock.calls.filter(x=>x.command==="chat_ai").at(-1).args.messages.at(-1).content),/Сначала запроси номер обращения/);
-  await page.getByRole("button",{name:"Убрать",exact:true}).click();
-  await page.getByLabel("Сообщение",{exact:true}).fill("Несохранённый черновик");
-  assert.equal(saved.terms,"Аномалии");
-  assert.equal(saved.instructions,"Сначала запроси номер обращения.");
-  await mainNav.getByRole("button",{name:"Инструменты",exact:true}).click();
-  await page.screenshot({path:path.join(output,"02-tools.png"),fullPage:true});
-  await mainNav.getByRole("button",{name:"Подключения",exact:true}).click();
-  await page.getByRole("button",{name:/Яндекс Браузер/}).click();
-  await page.getByRole("button",{name:"Открыть папку расширения",exact:true}).click();
-  await page.getByLabel(/^ID расширения/).fill("wrong-id");
-  assert.equal(await page.getByRole("button",{name:"Настроить связь с браузером",exact:true}).isDisabled(),true);
-  assert.equal(await page.evaluate(()=>window.__uiMock.calls.filter(x=>x.command==="register_browser_bridge").length),0);
-  await page.getByLabel(/^ID расширения/).fill("a".repeat(32));
-  await page.getByRole("button",{name:"Настроить связь с браузером",exact:true}).click();
-  await page.getByText(/Регистрация завершена/).waitFor();
-  assert.equal(await page.evaluate(()=>window.__uiMock.calls.filter(x=>x.command==="register_browser_bridge").length),1);
-  await page.getByLabel(/^ID расширения/).fill("b".repeat(32));
-  page.once("dialog",dialog=>dialog.dismiss());
-  await page.getByRole("button",{name:"Настроить связь с браузером",exact:true}).click();
-  assert.equal(await page.evaluate(()=>window.__uiMock.calls.filter(x=>x.command==="register_browser_bridge").length),1);
-  await page.getByLabel(/^ID расширения/).fill("a".repeat(32));
-  await page.getByRole("button",{name:"Закрыть окно"}).click();
-  await page.getByRole("button",{name:/^Google Sheets/}).click();
-  await page.getByLabel("Google OAuth Desktop Client ID").fill("demo.apps.googleusercontent.com");
-  await page.getByRole("button",{name:"Подключить Google",exact:true}).click();
-  await page.getByRole("dialog").getByText("Подключён · чтение и редактирование",{exact:true}).waitFor();
-  await page.keyboard.press("Escape");
-  await page.screenshot({path:path.join(output,"02-connections.png"),fullPage:true});
-  await openInventory();
-  const select=page.getByLabel("Таблица и лист");
-  await select.locator("option",{hasText:"16.11.2026"}).waitFor({state:"attached"});
-  await select.selectOption({label:"16.11.2026"});
-  await page.getByText("2026-11-16",{exact:true}).waitFor();
-  await page.screenshot({path:path.join(output,"03-workspace.png"),fullPage:true});
-  assert.equal(await page.getByRole("button",{name:"Начать проверку",exact:true}).count(),1);
-  await page.getByRole("button",{name:"Начать проверку",exact:true}).click();
-  await page.getByRole("button",{name:"Приостановить",exact:true}).waitFor();
-  assert.equal(await select.isDisabled(),true);
-  await page.getByRole("button",{name:"Приостановить",exact:true}).click();
-  await page.getByText("Проверка на паузе",{exact:true}).first().waitFor();
-  const cancel=await page.evaluate(()=>window.__uiMock.calls.find(x=>x.command==="cancel_browser_audit"));
-  assert.deepEqual(cancel.args,{jobId:"ui-job"});
-  await mainNav.getByRole("button",{name:"Ассистент",exact:true}).click();
-  await page.getByRole("heading",{name:"Ассистент",exact:true}).waitFor();
-  await page.getByText("Вот план работы по вашей задаче.",{exact:true}).waitFor();
-  assert.equal(await page.getByLabel("Сообщение",{exact:true}).inputValue(),"Несохранённый черновик");
-  await page.screenshot({path:path.join(output,"04-assistant.png"),fullPage:true});
-  await openInventory();
-  assert.match(await select.inputValue(),/gid=2$/);
-  assert.equal(await page.getByText(/Как работает проверка и дополнительные действия/).count(),0);
-  page.once("dialog",dialog=>dialog.dismiss());
-  await page.getByRole("button",{name:"Начать заново",exact:true}).click();
-  assert.equal(await page.evaluate(()=>window.__uiMock.calls.filter(x=>x.command==="reset_inventa_order_batch").length),0);
-  page.once("dialog",dialog=>dialog.accept());
-  await page.getByRole("button",{name:"Начать заново",exact:true}).click();
-  await page.getByRole("button",{name:"Приостановить",exact:true}).waitFor();
-  await page.evaluate(()=>{window.__uiMock.job.status="completed";});
-  await page.getByText("Проверка завершена",{exact:true}).waitFor();
-  const queued=await page.evaluate(()=>window.__uiMock.calls.filter(x=>x.command==="check_inventa_order_batch"));
-  assert.equal(queued.length,2);
-  assert.ok(queued.every(x=>x.args.spreadsheetUrl.endsWith("gid=2")));
-  for(const width of [1440,1080,850]){
-   await page.setViewportSize({width,height:900});
-   for(const destination of ["Ассистент","Инструменты","Инструкции"]){
-    await mainNav.getByRole("button",{name:destination,exact:true}).click();
-    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth), destination+" horizontal overflow at "+width);
-    await page.screenshot({path:path.join(output,destination+"-"+width+".png"),fullPage:true});
+ try {
+   for(let i=0;i<100;i++){
+     try{if((await fetch("http://127.0.0.1:4173")).ok) break;}catch{}
+     await new Promise(resolve=>setTimeout(resolve,100));
    }
-   await openInventory();
-   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth), "inventory overflow at "+width);
-  }
-  assert.deepEqual(errors,[]);
-  console.log("Desktop UI: local browser setup and explicit replacement confirmation, assistant-first launch, persistent conversation and draft, tool search and categories, connections, inventory as a selected tool, exact sheet selection, pause/restart/completion and four destinations at three widths passed.");
- }finally{if(browser)await browser.close();server.kill();}
+   browser=await chromium.launch({headless:true});
+   const page=await browser.newPage({viewport:{width:1440,height:920}});
+   const errors=[];
+   page.setDefaultTimeout(7000);
+   page.on("pageerror",error=>{console.error(error);errors.push(String(error));});
+   await page.addInitScript(()=>{
+     const status={connected:false,budget:100,spent:0,requests:0,input_tokens:0,output_tokens:0};
+     const skills=Array.from({length:1000},(_,i)=>({id:"item-"+i,title:"Правило "+i,description:"",
+       instructions:"Следуй инструкции "+i,terms:"",builtin:false,status:"approved"}));
+     window.__TAURI_INTERNALS__={invoke:async(cmd,{action,payload}={})=>{
+       if(cmd==="get_skills")return {skills};
+       if(cmd!=="openai_action")throw Error("unexpected command "+cmd);
+       if(action==="save")status.connected=true;
+       if(action==="remove")status.connected=false;
+       if(action==="budget")status.budget=payload.budget;
+       if(action==="chat"){
+         window.lastMessage=payload;
+         if(window.failOnce){window.failOnce=false;throw "Нет связи с OpenAI";}
+         status.spent+=.0012;
+         return {...status,answer:"## План на неделю\\n\\n1. Выберите три цели.\\n2. Разделите работу на этапы.\\n\\n**Готово** <img src=x onerror=alert(1)>".replaceAll("\\n","\n"),calculations:1};
+       }
+       return {...status};
+     }};
+   });
+   const byName=(name)=>page.getByRole("button",{name,exact:true});
+   const click=async name=>byName(name).click();
+   const capture=async name=>{
+     await page.evaluate(()=>document.fonts.ready);
+     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth &&
+       document.querySelector(".composer").getBoundingClientRect().right<=innerWidth &&
+       document.querySelector(".composer").getBoundingClientRect().bottom<=innerHeight), name+" overflow");
+     await page.screenshot({path:path.join(output,name+".png")});
+   };
+   await page.goto("http://127.0.0.1:4173");
+   await byName("Подключить OpenAI").waitFor();
+   assert.equal(await page.getByText("Инвентаризация",{exact:true}).count(),0);
+   for(const [width,height] of [[1440,920],[850,640],[1080,760]]) {
+     await page.setViewportSize({width,height});
+     await capture("chat-"+width);
+   }
+   await click("Подключить OpenAI");
+   await capture("settings");
+   await page.getByLabel("Ключ OpenAI API",{exact:true}).fill("only-a-test-value");
+   await click("Проверить и сохранить");
+   await byName("OpenAI").waitFor();
+   assert.equal(await page.evaluate(()=>JSON.stringify(localStorage).includes("only-a-test-value")),false);
+   await click("Настройки");
+   await click("Бюджет");
+   await page.locator("input[type=number]").fill("80");
+   await click("Сохранить");
+   await page.getByText("из $80",{exact:true}).first().waitFor();
+   await click("Закрыть");
+   await click("GPT-5.4 mini");
+   await page.locator(".model-option").last().click();
+   await byName("GPT-5.4").waitFor();
+   await click("Инструкции");
+   assert.equal(await page.locator(".library .skill-row").count(),8);
+   await page.getByPlaceholder("Поиск по названию или тексту").fill("Правило 999");
+   await page.getByText("Правило 999",{exact:true}).click();
+   await click("Применить в чате");
+   await click("Составить план");
+   const msg=page.locator("#message");
+   assert.match(await msg.inputValue(),/Разбей задачу/);
+   await msg.fill("План на неделю");
+   await page.locator("input[type=file]").setInputFiles({name:"notes.txt",mimeType:"text/plain",buffer:Buffer.from("Две встречи")});
+   await page.locator(".chip").getByText("notes.txt").waitFor();
+   await click("Отправить");
+   await page.locator(".markdown strong").waitFor();
+   assert.equal(await page.locator(".markdown img").count(),0);
+   const payload=await page.evaluate(()=>window.lastMessage);
+   assert.equal(payload.model,"gpt-5.4");
+   assert.equal(payload.instructions,"Следуй инструкции 999");
+   assert.match(payload.messages[0].content,/Две встречи/);
+   await capture("conversation");
+   await click("Тёмная тема");
+   await capture("conversation-dark");
+   await page.evaluate(()=>window.failOnce=true);
+   await msg.fill("Добавь сроки");
+   await msg.press("Enter");
+   await click("Повторить");
+   await page.waitForFunction(()=>document.querySelectorAll(".answer").length===2);
+   await click("Временный чат");
+   await msg.fill("Временная заметка");
+   await msg.press("Enter");
+   await page.locator(".answer").waitFor();
+   await click("Новый чат");
+   await page.locator(".dialog .danger").click();
+   await page.reload();
+   await page.locator(".chat-title").first().waitFor();
+   assert.equal(await page.locator(".chat-title").count(),1);
+   await page.locator(".chat-title").click();
+   await page.getByText("Добавь сроки",{exact:true}).waitFor();
+   await click("Действия с чатом");
+   await click("Удалить");
+   await page.locator(".dialog .danger").click();
+   await page.locator(".chat-title").waitFor({state:"detached"});
+   assert.deepEqual(errors,[]);
+   console.log("Agent desktop passed: 3 window sizes, connection, budget, 1000 instructions, file, model, Markdown safety, history, retry, temporary chat, delete.");
+ } finally { if(browser) await browser.close(); server.kill(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

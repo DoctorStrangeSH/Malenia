@@ -1,0 +1,32 @@
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" xmlns="http://www.w3.org/2000/svg" width="140" height="140" viewBox="-70 -70 140 140">
+ <defs>
+  <linearGradient id="glass" x1="0%" y1="75%" x2="95%" y2="10%">
+   <stop stop-color="#5123c5"/><stop offset=".26" stop-color="#6e46fa"/><stop offset=".54" stop-color="#9588ff"/>
+   <stop offset=".77" stop-color="#c5bfff"/><stop offset="1" stop-color="#fcddff"/>
+  </linearGradient>
+  <linearGradient id="edge" x1="0%" y1="25%" x2="89%" y2="87%">
+   <stop stop-color="#eefcff"/><stop offset=".36" stop-color="#b0bcff"/>
+   <stop offset=".76" stop-color="#8560ff"/><stop offset="1" stop-color="#4c23c1"/>
+  </linearGradient>
+  <linearGradient id="shade" x2="80%" y2="30%">
+   <stop stop-color="#464bfb"/><stop offset=".45" stop-color="#934df8" stop-opacity=".3"/>
+   <stop offset=".88" stop-color="#ff94d7"/><stop offset="1" stop-color="#ffe2f9"/>
+  </linearGradient>
+  <g id="fold">
+    <path d="M-9-5C-33-40-19-65 3-65C23-65 40-45 38-25C22-33 10-28-9-5" fill="url(#glass)"/>
+    <path d="M-9-5C-28-42-9-63 7-64C-19-61-32-37-9-5" fill="#fff" opacity=".8"/>
+    <path d="M-9-5C-13-41 4-60 21-55C28-52 37-41 38-25C22-33 10-28-9-5" fill="url(#edge)" opacity=".85"/>
+  </g>
+  <clipPath id="seam"><rect x="-45" y="-70" width="47" height="70"/></clipPath>
+  <g id="flower">
+   <use xlink:href="#fold"/><use xlink:href="#fold" transform="rotate(60)"/><use xlink:href="#fold" transform="rotate(120)"/>
+   <use xlink:href="#fold" transform="rotate(180)"/><use xlink:href="#fold" transform="rotate(240)"/><use xlink:href="#fold" transform="rotate(300)"/>
+   <use xlink:href="#fold" clip-path="url(#seam)"/>
+  </g>
+  <mask id="shape"><use xlink:href="#flower"/></mask>
+ </defs>
+ <g transform="rotate(15)">
+  <use xlink:href="#flower"/>
+  <rect x="-70" y="-70" width="140" height="140" mask="url(#shape)" fill="url(#shade)" opacity=".57"/>
+ </g>
+</svg>

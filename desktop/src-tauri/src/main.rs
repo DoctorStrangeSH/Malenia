@@ -232,7 +232,9 @@ fn start_agent(app: tauri::AppHandle, state: State<'_, AgentState>) -> Result<St
                 }
             }
         }
-        let ready = reqwest::blocking::Client::new()
+        let ready = reqwest::blocking::Client::builder()
+            .no_proxy().redirect(reqwest::redirect::Policy::none()).build()
+            .map_err(|_| "Не удалось связаться с локальным агентом".to_string())?
             .get(format!("http://{API_HOST}:{API_PORT}/v1/resources"))
             .header("Authorization", format!("Bearer {token}"))
             .timeout(Duration::from_millis(500))
@@ -244,7 +246,7 @@ fn start_agent(app: tauri::AppHandle, state: State<'_, AgentState>) -> Result<St
                 runtime.get("release").and_then(Value::as_str) == Some(env!("CARGO_PKG_VERSION"))
                     && runtime.get("protocol").and_then(Value::as_u64) == Some(1)
                     && runtime.get("capabilities").and_then(Value::as_array)
-                        .map(|items| ["task_idempotency", "explicit_knowledge", "knowledge_only", "public_search", "google_sheets_editor_approval"].iter().all(|cap| items.iter().any(|item| item.as_str() == Some(*cap))))
+                        .map(|items| ["openai_agent", "task_idempotency", "explicit_knowledge", "knowledge_only", "public_search", "google_sheets_editor_approval"].iter().all(|cap| items.iter().any(|item| item.as_str() == Some(*cap))))
                         .unwrap_or(false)
             }).unwrap_or(false);
             if !compatible {
@@ -695,7 +697,7 @@ fn get_skills(state: State<'_, AgentState>) -> Result<Value, String> {
 #[tauri::command]
 async fn skill_action(state: State<'_, AgentState>, action: String, payload: Value) -> Result<Value, String> {
     let path = match action.as_str() {
-        "draft" => "/v1/skills/draft", "approve" => "/v1/skills/approve",
+        "draft" => "/v1/skills/draft", "approve" => "/v1/skills/approve", "edit" => "/v1/skills/edit",
         "delete" => "/v1/skills/delete", "feedback" => "/v1/skills/feedback",
         _ => return Err("Неизвестное действие с навыками".to_string()),
     };
@@ -767,6 +769,40 @@ async fn register_browser_bridge(app: tauri::AppHandle, extension_id: String) ->
         .await.map_err(|_| "Не удалось завершить настройку браузера.".to_string())?
 }
 
+// The webview never receives a stored key or the local service token.
+#[tauri::command]
+async fn openai_action(state: State<'_, AgentState>, action: String, payload: Value) -> Result<Value, String> {
+    if !matches!(action.as_str(), "status" | "save" | "check" | "remove" | "chat" | "cancel" | "budget")
+        || !payload.is_object() {
+        return Err("Неизвестная команда".into());
+    }
+    let token = {
+        let mut child = state.child.lock().map_err(|_| "Агент недоступен")?;
+        if !matches!(child.as_mut().map(Child::try_wait), Some(Ok(None))) {
+            return Err("Агент остановлен".into());
+        }
+        state.token.lock().map_err(|_| "Агент недоступен")?
+            .clone().ok_or("Агент запускается")?
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let response = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(if action == "chat" { 135 } else { 40 }))
+            .build().map_err(|_| "Не удалось создать клиент агента")?
+            .post(format!("http://{API_HOST}:{API_PORT}/v1/openai/{action}"))
+            .bearer_auth(token).json(&payload).send()
+            .map_err(|_| "Нет ответа от Малении. Проверьте подключение в настройках.")?;
+        let status = response.status();
+        let body = response.json::<Value>().map_err(|_| "Не удалось прочитать ответ агента")?;
+        if !status.is_success() {
+            return Err(body.get("error").and_then(Value::as_str)
+                .unwrap_or("Не удалось выполнить запрос").to_string());
+        }
+        Ok(body)
+    }).await.map_err(|_| "Сбой при обращении к агенту".to_string())?
+}
+
 fn main() {
     tauri::Builder::default()
         // Activate the original window before a second shell can own another agent.
@@ -792,7 +828,7 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_browser_bridge_setup, open_browser_extension_folder, register_browser_bridge, start_agent, stop_agent, get_dashboard,
+        .invoke_handler(tauri::generate_handler![openai_action, get_browser_bridge_setup, open_browser_extension_folder, register_browser_bridge, start_agent, stop_agent, get_dashboard,
             request_browser_audit, cancel_browser_audit, remove_shared_browser_tab, create_task, cancel_task, decide_permission, get_ai_status, chat_ai, start_local_ai, get_setup_status, open_search_source, get_knowledge, knowledge_action, get_skills, skill_action, suggest_skill, install_sherlock, get_google_sheets_status, connect_google_sheets, read_google_sheet, analyze_active_inventa, check_first_inventa_order, check_inventa_order_batch, reset_inventa_order_batch, disconnect_google_sheets, preview_order, preview_order_batch])
         .run(tauri::generate_context!())
         .expect("error while running Malenia");

@@ -1,0 +1,91 @@
+.markdown {
+  min-width: 0;
+  line-height: 1.68;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.markdown :where(p, ul, ol, blockquote, pre, h1, h2, h3, h4, h5, h6) { margin: 0; }
+.markdown > * + *, .markdown blockquote > * + * { margin-top: .9em; }
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1.06em;
+  letter-spacing: -.015em;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.markdown h1 { font-size: 1.35em; }
+.markdown h2 { font-size: 1.18em; }
+.markdown :is(h1, h2, h3, h4, h5, h6):not(:first-child) { margin-top: 1.35em; }
+.markdown :is(h1, h2, h3, h4, h5, h6) + * { margin-top: .45em; }
+.markdown p { white-space: pre-wrap; }
+.markdown strong { font-weight: 650; }
+.markdown :is(ul, ol) { padding-left: 1.5em; }
+.markdown li::marker { color: var(--accent); }
+.markdown li { padding-left: .14em; }
+.markdown li + li, .markdown li > * + * { margin-top: .32em; }
+.markdown blockquote {
+  padding: .2em 0 .2em 1em;
+  border-left: 3px solid var(--accent);
+  color: var(--muted);
+}
+.markdown hr { border: none; border-top: 1px solid var(--line); }
+.markdown code {
+  font-family: "Cascadia Mono", Consolas, monospace;
+  font-size: .9em;
+}
+.markdown :not(pre) > code {
+  background: var(--hover);
+  padding: .1em .33em;
+  border-radius: .32em;
+}
+.markdown .md-code, .markdown .table-wrap {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 12px;
+  overflow: hidden;
+  max-width: 100%;
+}
+.markdown .md-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: .55em .85em .55em 1.2em;
+  gap: .75em;
+  color: var(--muted);
+  font-size: .83em;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.markdown :is(.md-copy, .md-link) {
+  font: inherit;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+}
+.markdown .md-copy {
+  flex-shrink: 0;
+  color: var(--text);
+  padding: .2em .5em;
+  border-radius: 6px;
+}
+.markdown .md-copy:hover { background: var(--hover); }
+.markdown .md-link {
+  display: inline;
+  color: var(--accent);
+  padding: 0;
+  text-decoration: underline dotted;
+  text-underline-offset: .22em;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.markdown .md-link:hover { text-decoration-style: solid; }
+.markdown pre, .markdown .table-wrap { overflow-x: auto; }
+.markdown pre { padding: .85em 1em; line-height: 1.48; white-space: pre; tab-size: 4; }
+.markdown table { border-collapse: collapse; width: 100%; font-size: .94em; }
+.markdown :is(th, td) {
+  padding: .52em .9em;
+  text-align: left;
+  vertical-align: top;
+  min-width: 6em;
+}
+.markdown th { font-weight: 600; background: var(--bg); }
+.markdown td { border-top: 1px solid var(--line); }
