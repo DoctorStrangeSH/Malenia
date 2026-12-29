@@ -96,13 +96,22 @@ export function popup(target, ...items) {
   menu.addEventListener("toggle", () => {
     if (!menu.matches(":popover-open")) menu.remove();
   });
-  menu.addEventListener("click", () => menu.hidePopover(), {capture:true});
+  menu.addEventListener("click", e => {
+    if (e.target.closest("button:enabled")) menu.hidePopover();
+  }, {capture:true});
   menu.showPopover();
   const r = target.getBoundingClientRect();
   const left = Math.max(10, Math.min(innerWidth - menu.offsetWidth - 10, r.left));
   const top = r.bottom + menu.offsetHeight + 10 < innerHeight ? r.bottom + 5 : r.top - menu.offsetHeight - 5;
   Object.assign(menu.style, {left:left+"px", top:Math.max(8, top)+"px"});
-  menu.querySelector("button")?.focus({preventScroll:true});
+  const current = menu.querySelector("button[aria-pressed=true]:enabled") || menu.querySelector("button:enabled");
+  current?.focus({preventScroll:true});
+  menu.onkeydown = e => {
+    if (!["ArrowDown","ArrowUp"].includes(e.key)) return;
+    const list = [...menu.querySelectorAll("button:enabled")];
+    e.preventDefault();
+    list[(list.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length]?.focus();
+  };
 }
 
 // Fixed Bézier curves. Path data is independent of chat and model output.

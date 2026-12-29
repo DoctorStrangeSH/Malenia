@@ -1,19 +1,37 @@
 import {invoke} from "@tauri-apps/api/core";
 import {h, div, icon, input, btn, tool, popup, dialog, closeDialog, confirmDialog, toast} from "./ui.js";
 
-export const models = {
-  "gpt-5.4-mini": ["GPT-5.4 mini", "Повседневные задачи", "Zap"],
-  "gpt-5.4": ["GPT-5.4", "Сложный анализ и код", "Sparkles"]
+const models = {
+  auto: ["Авто", "Подбор под задачу и бюджет", "Sparkles"],
+  "gpt-6.2-sol": ["GPT-6.2 Sol", "Анализ, код и повседневные задачи", "ChartColumn"],
+  "gpt-6-luna": ["GPT-6 Luna", "Быстрые ответы и сводки", "Zap"],
+  "gpt-6.1-terra": ["GPT-6.1 Terra", "Письма, редактура и перевод", "Feather"],
+  "gpt-6.3-astra": ["GPT-6.3 Astra", "Сложные задачи и исследования", "Lightbulb"],
+  "gpt-5.4-mini": ["GPT-5.4 mini", "Короткие задачи и обработка данных", "ListChecks"],
+  "gpt-5.4": ["GPT-5.4", "Анализ и программирование", "BookOpen"]
 };
+const levels = {
+  auto:"Авто", none:"Без рассуждений", low:"Низкая", medium:"Средняя",
+  high:"Высокая", xhigh:"Очень высокая", max:"Максимальная"
+};
+export const modelName = id => models[id]?.[0] || id;
+export const effortName = id => levels[id];
+export const depth = () => prefs.depths[prefs.model] || "auto";
 export function money(value) {
   return "$" + value.toLocaleString("ru-RU", {minimumFractionDigits:2,
     maximumFractionDigits:value > 0 && value < .01 ? 5 : 2});
 }
 export const api = (action, payload = {}) => invoke("openai_action", {action, payload});
-export const prefs = {theme:"light", model:"gpt-5.4-mini", collapsed:false};
+export const prefs = {theme:"light", model:"auto", depths:{}, collapsed:false};
 try {
   const saved = JSON.parse(localStorage.getItem("malenia:preferences"));
-  if (Object.hasOwn(models, saved?.model)) prefs.model = saved.model;
+  // Older releases persisted their factory default even without an explicit choice.
+  if (saved?.depths && Object.hasOwn(models, saved.model)) {
+    prefs.model = saved.model;
+    for (const id of Object.keys(models)) {
+      if (Object.hasOwn(levels, saved.depths[id])) prefs.depths[id] = saved.depths[id];
+    }
+  }
   if (saved?.theme === "dark") prefs.theme = "dark";
   prefs.collapsed = saved?.collapsed === true;
 } catch { /* Defaults also work when storage is disabled. */ }
@@ -23,21 +41,71 @@ export function applyPrefs() {
   try { localStorage.setItem("malenia:preferences", JSON.stringify(prefs)); } catch {}
 }
 
-export function modelPicker(change) {
-  const button = btn(models[prefs.model][0], null, () => {
-    popup(button, ...Object.entries(models).map(([id, [name, description, glyph]]) => {
+const hasAccess = (a,id) => a.available_models == null || a.available_models.includes(id);
+function supports(a,level) {
+  return level === "auto" || a.models?.some(m => (prefs.model === "auto" ? hasAccess(a,m.id) :
+    m.id === prefs.model) && m.efforts.includes(level));
+}
+export function selectionError(a) {
+  if (a.available_models?.length === 0) return "Нет доступных моделей. Проверьте ключ в настройках.";
+  if (prefs.model !== "auto" && !hasAccess(a,prefs.model))
+    return "Модель недоступна для этого ключа. Выберите другую модель или «Авто».";
+  if (!supports(a,depth())) return "С этой глубиной нет доступных моделей. Измените глубину рассуждений.";
+  return "";
+}
+
+function selected(row, active) {
+  row.setAttribute("aria-pressed", String(active));
+  if (active) row.append(icon("Check",16));
+  return row;
+}
+export function modelPicker(state, change) {
+  const a = state.status;
+  const button = btn(modelName(prefs.model), prefs.model === "auto" ? "Sparkles" : null, () => {
+    const choices = Object.entries(models).map(([id,[name,description,glyph]]) => {
       const row = btn("", glyph, () => {
         prefs.model = id;
         applyPrefs();
         change();
       }, "model-option");
-      row.append(div("", h("strong","",name), h("small", "muted", description)));
-      if (id === prefs.model) row.append(icon("Check"));
-      return row;
-    }));
+      row.dataset.model = id;
+      row.disabled = id !== "auto" && !hasAccess(a,id);
+      const data = a.models?.find(m => m.id === id);
+      row.append(div("", h("strong","",name), h("small", "muted",
+        row.disabled ? "Нет доступа у этого ключа" : description)));
+      if (data) row.title = "За миллион токенов — " + money(data.input_price) + " на входе и " +
+        money(data.output_price) + " на выходе";
+      return selected(row,id === prefs.model);
+    });
+    popup(button, h("div","picker-label","Модель"), ...choices);
   }, "model-btn");
   button.append(icon("ChevronDown", 16));
   button.title = "Выбрать модель";
+  button.disabled = !a.models;
+  if (prefs.model !== "auto" && !hasAccess(a,prefs.model)) button.classList.add("error");
+  return button;
+}
+
+export function effortPicker(state, change) {
+  const a = state.status;
+  const button = btn("", "Settings2", () => {
+    const choices = Object.entries(levels).filter(([level]) => supports(a,level)).map(([level,label]) => {
+      const row = btn(label, null, () => {
+        prefs.depths[prefs.model] = level;
+        applyPrefs();
+        change();
+      }, "effort-option");
+      row.dataset.effort = level;
+      return selected(row,level === depth());
+    });
+    popup(button, h("div","picker-label","Глубина рассуждений"), ...choices,
+      h("p","picker-hint","Чем глубже анализ, тем больше времени и токенов он может занять."));
+  }, "effort-btn");
+  button.title = "Глубина рассуждений";
+  button.setAttribute("aria-label",button.title + " · " + effortName(depth()));
+  button.append(h("span","depth-prefix","Глубина ·"), effortName(depth()), icon("ChevronDown",15));
+  button.disabled = !a.models;
+  if (a.models && !supports(a,depth())) button.classList.add("error");
   return button;
 }
 
@@ -110,18 +178,18 @@ export function settings(state, refresh, tab = "key") {
       const value = key.value.trim();
       key.value = "";
       if (!value) { error.textContent = "Вставьте ключ API."; return; }
-      perform("save", {key:value, model:prefs.model}, "Ключ проверен и сохранён", true);
+      perform("save", {key:value, model:"auto"}, "Ключ проверен и сохранён", true);
     }, "btn primary");
     key.onkeydown = e => { if (e.key === "Enter") save.click(); };
-    content.append(div("row between", h("h3","","OpenAI"), modelPicker(() => {
-      refresh();
-      const model = content.querySelector(".model-btn");
-      model.firstChild.textContent = models[prefs.model][0];
-    })));
+    content.append(h("h3","","OpenAI"));
     if (a.connected) {
+      const count = a.available_models?.length;
+      const access = count == null ? "Обновите список, чтобы проверить доступ к моделям." :
+        "Доступно моделей — " + count + " из " + a.models.length;
       content.append(div("verified", icon("ShieldCheck"), "Ключ сохранён в Windows"),
-        div("row", btn("Проверить доступ", "RefreshCw", () =>
-          perform("check", {model:prefs.model}, "Доступ к модели подтверждён")),
+        h("p",count === 0 ? "error" : "muted",access),
+        div("row", btn("Обновить список", "RefreshCw", () =>
+          perform("check", {model:"auto"}, "Список моделей обновлён")),
         btn("Удалить ключ", "Trash2", () =>
           confirmDialog("Удалить ключ?", "Ключ исчезнет с этого компьютера. Чаты и счётчик расходов сохранятся.",
             "Удалить", async () => {
@@ -133,7 +201,7 @@ export function settings(state, refresh, tab = "key") {
     } else key.autofocus = true;
     content.append(h("label","field", a.connected ? "Заменить ключ API" : "Ключ OpenAI API",div("secret",key,visibility)),
       external("Создать ключ в OpenAI", "https://platform.openai.com/api-keys"),
-      h("p","muted","Ключ хранится в диспетчере учётных данных Windows. При отправке в OpenAI передаются сообщение, вложение, выбранная инструкция и недавние сообщения этого чата."),
+      h("p","muted","Ключу нужен доступ к списку моделей и созданию ответов. Ключ хранится в диспетчере учётных данных Windows. При отправке в OpenAI передаются сообщение, вложение, выбранная инструкция и недавние сообщения этого чата."),
       div("actions",save));
   }
   dialog("Настройки", tabs, content, error);

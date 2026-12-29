@@ -13,19 +13,20 @@ import time
 from decimal import Decimal, localcontext
 from http.client import HTTPException, HTTPSConnection
 
+from .model_router import EFFORTS, RATES, auto_effort, catalog, choose
 from .secret_store import SecretStoreError, WindowsCredentialStore
 from .store import TaskStore
 
 
-# Standard USD prices in billionths of a dollar per token (input, cached, output).
-# https://developers.openai.com/api/docs/models/gpt-5.4
-# https://developers.openai.com/api/docs/models/gpt-5.4-mini
-RATES = {"gpt-5.4-mini": (750, 75, 4_500), "gpt-5.4": (2_500, 250, 15_000)}
 USD = 1_000_000_000
 KEY_NAME = "openai.api-key"
-MAX_OUTPUT = 4096
+# Reasoning and visible text share the same output budget.
+OUTPUT_LIMIT = {"none": 4096, "low": 8192, "medium": 12288, "high": 25000,
+                "xhigh": 32768, "max": 49152}
 MAX_CALLS = 3
-MAX_RESPONSE = 512 * 1024
+MAX_RESPONSE = 2 * 1024 * 1024
+MODEL_TTL = 15 * 60
+BUDGET_ERROR = "Запрос может превысить бюджет Малении. Выберите более доступную модель или проверьте лимит."
 INVALID = "Проверьте параметры запроса к Малении."
 BAD_REPLY = "Ответ OpenAI не удалось прочитать. Повторите запрос."
 CANCELLED = "Ответ остановлен."
@@ -99,14 +100,15 @@ def _request(key: str, *, model: str, data: bytes | None = None, timeout: float 
     try:
         headers = {"Authorization": "Bearer " + key, "Content-Type": "application/json"}
         if data is None:
-            conn.request("GET", "/v1/models/" + model, headers=headers)
+            path = "/v1/models" if model == "auto" else "/v1/models/" + model
+            conn.request("GET", path, headers=headers)
         else:
             conn.request("POST", "/v1/responses", data, headers)
         response = conn.getresponse()
         if response.status != 200:
             # Even error messages from the API can echo parts of the key.
             raise OpenAIError({
-                400: "OpenAI отклонил запрос. Попробуйте сократить сообщение.",
+                400: "OpenAI отклонил запрос. Проверьте выбор модели и глубины или сократите сообщение.",
                 401: "OpenAI не принял ключ. Проверьте его в настройках.",
                 403: "Нет доступа к API. Проверьте права ключа и проекта OpenAI.",
                 404: "Модель недоступна для этого проекта. Выберите другую модель.",
@@ -127,10 +129,12 @@ def _request(key: str, *, model: str, data: bytes | None = None, timeout: float 
         conn.close()
 
 
-def _chat_body(payload: dict) -> dict:
+def _validate_chat(payload: dict) -> None:
     instructions = payload.get("instructions", "")
     messages = payload.get("messages")
-    if (set(payload) - {"model", "request_id", "messages", "instructions"}
+    effort = payload.get("effort", "auto")
+    if (set(payload) - {"model", "effort", "request_id", "messages", "instructions"}
+            or not isinstance(effort, str) or (effort != "auto" and effort not in OUTPUT_LIMIT)
             or not isinstance(instructions, str) or len(instructions) > 6000
             or not isinstance(messages, list) or not 1 <= len(messages) <= 60):
         raise OpenAIError(INVALID)
@@ -145,18 +149,31 @@ def _chat_body(payload: dict) -> dict:
         raise OpenAIError(INVALID)
     if size > 64_000:
         raise OpenAIError("Слишком много текста. Сократите вложение или начните новый чат.")
+
+
+def _chat_body(payload: dict, model: str, effort: str) -> dict:
+    instructions = payload.get("instructions", "")
     return {
-        "model": payload["model"], "store": False, "max_output_tokens": MAX_OUTPUT,
+        "model": model, "store": False, "max_output_tokens": OUTPUT_LIMIT[effort],
+        "reasoning": {"effort": effort}, "include": ["reasoning.encrypted_content"],
         "service_tier": "default",  # Ignore any project-wide fast-mode surcharge.
         "instructions": PROMPT + ("\nИнструкция пользователя\n" + instructions if instructions else ""),
-        "input": messages.copy(), "tools": [CALCULATOR], "parallel_tool_calls": False,
+        "input": payload["messages"].copy(), "tools": [CALCULATOR], "parallel_tool_calls": False,
     }
+
+
+def _ceiling(body: dict, data: bytes) -> int:
+    # Upper estimate: one token per serialized UTF-8 byte, protocol headroom,
+    # no cache discount and the entire output cap, including reasoning tokens.
+    in_rate, _, out_rate = RATES[body["model"]]
+    return (len(data) + 4096) * in_rate + body["max_output_tokens"] * out_rate
 
 
 def _answer(output: list[dict]) -> str:
     result = []
     for item in output:
-        if item.get("type") != "message" or not isinstance(item.get("content"), list):
+        if (item.get("type") != "message" or item.get("phase") == "commentary"
+                or not isinstance(item.get("content"), list)):
             continue
         for part in item["content"]:
             if not isinstance(part, dict):
@@ -176,6 +193,7 @@ class OpenAIAgent:
         self._busy = threading.Lock()
         self._active_lock = threading.Lock()
         self._active: tuple[str, threading.Event] | None = None
+        self._access: tuple[float, int, tuple[str, ...]] | None = None
         with store._session() as db:
             db.execute("""CREATE TABLE IF NOT EXISTS openai_usage (
                 id INTEGER PRIMARY KEY CHECK(id=1), budget INTEGER NOT NULL DEFAULT 100,
@@ -190,10 +208,62 @@ class OpenAIAgent:
                 "SELECT budget, spent, requests, input_tokens, output_tokens FROM openai_usage WHERE id=1"
             ).fetchone())
 
-    def _status(self, connected: bool) -> dict:
+    def _available(self, key: str) -> tuple[str, ...] | None:
+        cache = self._access
+        # Per-process cache tag only. Do not retain the credential itself.
+        return cache[2] if cache and hash(key) == cache[1] and time.monotonic() < cache[0] else None
+
+    @staticmethod
+    def _discover(key: str) -> tuple[str, ...]:
+        data = _request(key, model="auto").get("data")
+        if not isinstance(data, list):
+            raise OpenAIError(BAD_REPLY)
+        ids = {m["id"] for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)}
+        return tuple(model for model in RATES if model in ids)
+
+    def _status(self, key: str | None) -> dict:
         result = self._meter()
         result["spent"] /= USD
-        return {"connected": connected, **result}
+        access = self._available(key) if key else None
+        return {"connected": bool(key), "models": catalog(),
+                "available_models": list(access) if access is not None else None, **result}
+
+    def _prepare(self, key: str, payload: dict) -> tuple[dict, str]:
+        _validate_chat(payload)
+        model = payload["model"]
+        effort = payload.get("effort", "auto")
+        messages, instructions = payload["messages"], payload.get("instructions", "")
+        available = self._available(key)
+        if model != "auto":
+            if available is not None and model not in available:
+                raise OpenAIError("У этого ключа нет доступа к выбранной модели. Проверьте доступ в настройках.")
+            if effort == "auto":
+                effort = auto_effort(model, messages, instructions)
+            if effort not in EFFORTS[model]:
+                raise OpenAIError("Эта модель не поддерживает выбранную глубину рассуждений.")
+            return _chat_body(payload, model, effort), ""
+        if available is None:
+            available = self._discover(key)
+            self._access = (time.monotonic() + MODEL_TTL, hash(key), available)
+        if not available:
+            raise OpenAIError("У ключа нет доступа к поддерживаемым моделям. Проверьте проект OpenAI.")
+        meter = self._meter()
+        remaining = meter["budget"] * USD - meter["spent"]
+        candidates = list(available)
+        while candidates:
+            try:
+                selected, level, reason = choose(messages, instructions, candidates, effort)
+            except ValueError:
+                if len(candidates) < len(available):
+                    break
+                raise OpenAIError("Нет доступной модели с этой глубиной. Выберите глубину «Авто».") from None
+            body = _chat_body(payload, selected, level)
+            if _ceiling(body, json.dumps(body, ensure_ascii=False).encode()) <= remaining:
+                if len(candidates) < len(available):
+                    reason = "Выбрана с учётом остатка бюджета. " + reason
+                return body, reason
+            candidates.remove(selected)
+        raise OpenAIError(BUDGET_ERROR)
 
     def _charge(self, model: str, usage: dict) -> None:
         if not isinstance(usage, dict):
@@ -242,33 +312,42 @@ class OpenAIAgent:
                 credentials = self.credentials or WindowsCredentialStore()
                 if action == "remove" and not payload:
                     credentials.delete(KEY_NAME)
-                    return self._status(False)
+                    self._access = None
+                    return self._status(None)
                 key = payload.get("key") if action == "save" else credentials.get(KEY_NAME)
             except SecretStoreError:
                 if action == "status" and not payload:
-                    return self._status(False)
+                    return self._status(None)
                 raise
             if action == "status" and not payload:
-                return self._status(bool(key))
+                return self._status(key)
             model = payload.get("model")
-            if not isinstance(model, str) or model not in RATES:
+            if not isinstance(model, str) or (model != "auto" and model not in RATES):
                 raise OpenAIError("Выберите доступную модель OpenAI.")
             if not isinstance(key, str) or not re.fullmatch(r"sk-[A-Za-z0-9_.-]{12,2045}", key):
                 raise OpenAIError("Добавьте действующий ключ OpenAI API в настройках.")
             if ((action == "check" and set(payload) == {"model"})
                     or (action == "save" and set(payload) == {"model", "key"})):
-                if _request(key, model=model).get("id") != model:
+                available = None
+                if model == "auto":
+                    available = self._discover(key)
+                    if not available and action == "save":
+                        raise OpenAIError("Ключ не открывает ни одну из шести моделей. Проверьте проект OpenAI.")
+                elif _request(key, model=model).get("id") != model:
                     raise OpenAIError("Не удалось подтвердить доступ к выбранной модели.")
                 if action == "save":
                     credentials.set(KEY_NAME, key)
-                return self._status(True)
+                self._access = (time.monotonic() + MODEL_TTL, hash(key), available) if available is not None else None
+                return self._status(key)
             if action != "chat":
                 raise OpenAIError(INVALID)
             stopped = threading.Event()
             with self._active_lock:
                 self._active = (rid, stopped)
             try:
-                return self._chat(key, _chat_body(payload), stopped)
+                body, reason = self._prepare(key, payload)
+                return {**self._chat(key, body, stopped), "model": body["model"],
+                        "effort": body["reasoning"]["effort"], "reason": reason}
             finally:
                 with self._active_lock:
                     self._active = None
@@ -284,20 +363,16 @@ class OpenAIAgent:
 
     def _chat(self, key: str, body: dict, stopped: threading.Event) -> dict:
         model = body["model"]
-        in_rate, _, out_rate = RATES[model]
-        deadline = time.monotonic() + 100
+        deadline = time.monotonic() + (540 if body["max_output_tokens"] >= 25000 else 150)
         for step in range(MAX_CALLS):
             if step == MAX_CALLS - 1:
                 body["tool_choice"] = "none"
             data = json.dumps(body, ensure_ascii=False).encode()
-            if len(data) > 192_000:
+            if len(data) > 2 * 1024 * 1024:
                 raise OpenAIError("Слишком большой контекст. Сократите сообщение.")
-            # Conservative local estimate: one token per serialized UTF-8 byte,
-            # protocol headroom, no cache discount and the entire output cap.
-            ceiling = (len(data) + 4096) * in_rate + MAX_OUTPUT * out_rate
             meter = self._meter()
-            if meter["spent"] + ceiling > meter["budget"] * USD:
-                raise OpenAIError("Запрос может превысить бюджет Малении. Проверьте лимит в настройках.")
+            if meter["spent"] + _ceiling(body, data) > meter["budget"] * USD:
+                raise OpenAIError(BUDGET_ERROR)
             timeout = deadline - time.monotonic()
             if timeout < 1:
                 raise OpenAIError("Время ожидания OpenAI истекло.")
@@ -308,7 +383,7 @@ class OpenAIAgent:
             if stopped.is_set():
                 raise OpenAIError(CANCELLED)
             if response.get("status") == "incomplete":
-                raise OpenAIError("Ответ прерван. Попросите Малению ответить короче.")
+                raise OpenAIError("Ответ прерван. Уменьшите глубину рассуждений или попросите более короткий ответ.")
             output = response.get("output")
             if (response.get("status") != "completed" or not isinstance(output, list)
                     or any(not isinstance(item, dict) or item.get("type") not in
@@ -316,7 +391,7 @@ class OpenAIAgent:
                 raise OpenAIError(BAD_REPLY)
             calls = [item for item in output if item["type"] == "function_call"]
             if not calls:
-                return {"answer": _answer(output), "calculations": step, **self._status(True)}
+                return {"answer": _answer(output), "calculations": step, **self._status(key)}
             call = calls[0]
             if (step == MAX_CALLS - 1 or len(calls) != 1 or call.get("name") != "calculate"
                     or not isinstance(call.get("call_id"), str) or not call["call_id"]):

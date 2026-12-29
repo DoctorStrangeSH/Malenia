@@ -1,6 +1,7 @@
 import {invoke} from "@tauri-apps/api/core";
 import {icon, h, div, mark, btn, tool, input, dialog, closeDialog, confirmDialog, toast, popup, silk} from "./ui.js";
-import {api, prefs, applyPrefs, settings, modelPicker, models, money} from "./preferences.js";
+import {api, prefs, applyPrefs, settings, modelPicker, effortPicker, depth, selectionError,
+  modelName, effortName, money} from "./preferences.js";
 import {library} from "./instructions.js";
 import {markdown} from "./markdown.js";
 import * as history from "./history.js";
@@ -58,7 +59,7 @@ function refresh() {
   controls();
 }
 function header() {
-  top.replaceChildren(modelPicker(header));
+  top.replaceChildren(modelPicker(state,header),effortPicker(state,header));
   if (state.chat.private) top.append(div("private",icon("CircleDashed",16),"Временный чат"));
   const connection = state.starting ? "Запуск…" : state.unavailable ? "Перезапустить" :
     state.status.connected ? "OpenAI" : "Подключить OpenAI";
@@ -286,8 +287,13 @@ function bubble(msg, last) {
   const content = div("message-content");
   if (msg.file) content.append(div("file-tag",icon("FileText",15),msg.file.name));
   if (msg.skill) content.append(div("file-tag",icon("BookOpen",14),msg.skill));
-  if (!user) content.append(div("byline",h("strong","","Маления"),h("small","muted",models[msg.model]?.[0] || ""),
-    msg.calculations > 0 ? div("calculated",icon("Calculator",14),"Расчёт") : null));
+  if (!user) {
+    const meta = h("small","muted",[msg.auto && "Авто", modelName(msg.model),
+      effortName(msg.effort)].filter(Boolean).join(" · "));
+    meta.title = msg.reason || "Модель и глубина рассуждений";
+    content.append(div("byline",h("strong","","Маления"),meta,
+      msg.calculations > 0 ? div("calculated",icon("Calculator",14),"Расчёт") : null));
+  }
   content.append(body,buttons);
   if (msg.failed && !(last && state.pending?.chat === state.chat)) content.append(div("failure",h("span","",msg.error || "Ответ прерван."),
     last && !state.pending ? btn("Повторить","RotateCcw",() => send("retry"),"link") : null));
@@ -333,7 +339,9 @@ async function send(mode) {
     toast("Ключ вводится только в настройках.");
     return config();
   }
-  if (!state.status.connected || state.unavailable) return config();
+  if (state.starting || !state.status.connected || state.unavailable) return config();
+  const mismatch = selectionError(state.status);
+  if (mismatch) return toast(mismatch);
   const skill = activeSkill();
   const previous = chat.messages.at(-1);
   const msg = retry ? {...(previous.role === "user" ? previous : chat.messages.at(-2))} :
@@ -347,7 +355,7 @@ async function send(mode) {
   let messages;
   try { messages = history.context({messages:historyToSend}, instructions); }
   catch(e) { toast(e.message); return; }
-  const turn = {id:crypto.randomUUID(),chat,model:prefs.model};
+  const turn = {id:crypto.randomUUID(),chat,model:prefs.model,effort:depth()};
   state.pending = turn;
   if (!chat.title) chat.title = (field.value.trim() || msg.file?.name || msg.text).replace(/\s+/g," ").slice(0,70);
   if (!retry) {
@@ -365,12 +373,13 @@ async function send(mode) {
   if (messages.length < historyToSend.filter(m => !m.failed || m === msg).length)
     toast("Для этого запроса использована только последняя часть чата.");
   try {
-    const result = await api("chat",{model:turn.model,request_id:turn.id,instructions,messages});
-    const {answer,calculations,...status} = result;
+    const result = await api("chat",{model:turn.model,effort:turn.effort,request_id:turn.id,instructions,messages});
+    const {answer,calculations,model,effort,reason,...status} = result;
     state.status = status;
     if (turn.stopped) throw new Error("Ответ остановлен.");
     delete msg.failed;
-    chat.messages = [...historyToSend,{role:"assistant",text:answer,model:turn.model,calculations}];
+    chat.messages = [...historyToSend,{role:"assistant",text:answer,model,effort,reason,
+      auto:turn.model === "auto",calculations}];
   } catch(e) {
     const error = turn.stopped ? "Ответ остановлен." : String(e);
     if (retry && previous.role === "assistant") toast(error);
@@ -404,6 +413,10 @@ async function start(retry) {
     const {skills} = await invoke("get_skills");
     state.skills = skills.filter(item => !(item.builtin && item.id === "order-review"))
       .sort((a,b) => Number(a.builtin) - Number(b.builtin));
+    if (state.status.connected && state.status.available_models == null) {
+      try { state.status = await api("check",{model:"auto"}); }
+      catch { toast("Не удалось проверить доступ к моделям. Обновите список в настройках."); }
+    }
   } catch {
     state.unavailable = true;
     problem.replaceChildren(h("span","error","Локальный агент недоступен. Перезапустите его кнопкой вверху."));

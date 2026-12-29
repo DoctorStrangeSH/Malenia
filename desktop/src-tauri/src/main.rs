@@ -788,7 +788,7 @@ async fn openai_action(state: State<'_, AgentState>, action: String, payload: Va
         let response = reqwest::blocking::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(if action == "chat" { 135 } else { 40 }))
+            .timeout(Duration::from_secs(if action == "chat" { 600 } else { 40 }))
             .build().map_err(|_| "Не удалось создать клиент агента")?
             .post(format!("http://{API_HOST}:{API_PORT}/v1/openai/{action}"))
             .bearer_auth(token).json(&payload).send()
