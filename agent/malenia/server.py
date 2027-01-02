@@ -571,7 +571,7 @@ def make_handler(store: TaskStore, token: str, resources: ResourceManager,
                 return
 
             if parsed.path == "/v1/ai/chat":
-                payload = self._read_json(32 * 1024)
+                payload = self._read_json(224 * 1024)
                 if payload is None:
                     return
                 try:

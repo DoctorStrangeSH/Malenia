@@ -11,6 +11,29 @@ class OllamaTests(unittest.TestCase):
         self.tags = {"models":[{"name":"qwen2.5:0.5b"}]}
         self.reply = {"done":True,"message":{"role":"assistant","content":"fixture reply"}}
 
+    def test_explicit_32k_context_preserves_longer_history_and_remains_local(self):
+        self.client._request = Mock(side_effect=[{"models":[{"name":"qwen3:4b"}]},self.reply])
+        messages = [{"role":"user","content":"first " * 1000},
+                    {"role":"assistant","content":"answer " * 1000},
+                    {"role":"user","content":"last " * 1000}]
+        result = self.client.chat({"model":"qwen3:4b","messages":messages,
+            "context_tokens":32768,"use_knowledge":False,"use_web":False})
+        body = self.client._request.call_args.args[1]
+        self.assertEqual(body["options"]["num_ctx"],32768)
+        self.assertEqual(body["messages"][1:],messages)
+        self.assertEqual(result["context_tokens"],32768)
+        self.assertTrue(result["local_only"])
+        self.assertFalse(result["tools_enabled"])
+
+    def test_explicit_context_rejects_bad_sizes_and_overlong_current_prompt(self):
+        for size in (True, 12345, 32768):
+            with self.subTest(size=size), self.assertRaises(AIError) as error:
+                self.client.chat({**self.payload,"context_tokens":size})
+            self.assertEqual(error.exception.code,"invalid_context_size")
+        with self.assertRaises(AIError):
+            self.client.chat({"model":"qwen3:4b","context_tokens":4096,
+                "messages":[{"role":"user","content":"Я"*2000}]})
+
     def test_only_allowlisted_local_models_are_presented(self):
         self.client._request = Mock(return_value={"models":[{"name":"qwen2.5:0.5b"},
             {"name":"qwen2.5:3b","remote_host":"remote"},{"name":"cloud-model"},{"name":[]} ]})

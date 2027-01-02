@@ -1,14 +1,14 @@
 import {invoke} from "@tauri-apps/api/core";
 import {icon, h, div, mark, btn, tool, input, dialog, closeDialog, confirmDialog, toast, popup, silk} from "./ui.js";
 import {api, prefs, applyPrefs, settings, modelPicker, effortPicker, depth, selectionError,
-  modelName, effortName, money} from "./preferences.js";
+  modelName, effortName, money, isLocal, contextPicker, localContextSize, reasoningMode} from "./preferences.js";
 import {library} from "./instructions.js";
 import {markdown} from "./markdown.js";
 import * as history from "./history.js";
 
 const state = {
   status:{connected:false, budget:100, spent:0, requests:0, input_tokens:0, output_tokens:0},
-  chat:history.newChat(), skills:[], entries:[], pending:null, starting:true, unavailable:false
+  local:{available:false,models:[]}, chat:history.newChat(), skills:[], entries:[], pending:null, starting:true, unavailable:false
 };
 const drafts = new Map();
 const sidebar = h("aside", "side");
@@ -51,7 +51,7 @@ const activeSkill = () => state.skills.find(i => i.id === state.chat.skillId && 
 function config(tab) {
   if (state.starting) return toast("Маления запускается…");
   if (state.unavailable) return start(true);
-  settings(state,refresh,tab);
+  settings(state,refresh,tab || (isLocal() ? "local" : "key"));
 }
 function refresh() {
   renderSidebar();
@@ -60,14 +60,17 @@ function refresh() {
 }
 function header() {
   top.replaceChildren(modelPicker(state,header),effortPicker(state,header));
+  top.classList.toggle("local-active",isLocal());
+  if (isLocal()) top.append(contextPicker(header));
   if (state.chat.private) top.append(div("private",icon("CircleDashed",16),"Временный чат"));
   const connection = state.starting ? "Запуск…" : state.unavailable ? "Перезапустить" :
+    isLocal() ? (state.local.available && state.local.models.includes(prefs.model) ? "Qwen локально" : "Настроить Qwen") :
     state.status.connected ? "OpenAI" : "Подключить OpenAI";
-  const ready = state.status.connected && !state.unavailable;
+  const ready = !state.unavailable && (isLocal() ? state.local.available && state.local.models.includes(prefs.model) : state.status.connected);
   const connect = btn(connection, ready ? null : state.unavailable ? "RefreshCw" : "Plug", () => config(), "connect");
   if (ready) {
     connect.prepend(h("i","dot"));
-    connect.title = "Ключ сохранён. Открыть настройки";
+    connect.title = isLocal() ? "Локальная модель готова. Открыть настройки" : "Ключ сохранён. Открыть настройки";
   }
   connect.disabled = state.starting;
   const theme = prefs.theme === "light";
@@ -289,7 +292,7 @@ function bubble(msg, last) {
   if (msg.skill) content.append(div("file-tag",icon("BookOpen",14),msg.skill));
   if (!user) {
     const meta = h("small","muted",[msg.auto && "Авто", modelName(msg.model),
-      effortName(msg.effort)].filter(Boolean).join(" · "));
+      effortName(msg.effort),msg.contextTokens && `${msg.contextTokens/1024}K контекст`].filter(Boolean).join(" · "));
     meta.title = msg.reason || "Модель и глубина рассуждений";
     content.append(div("byline",h("strong","","Маления"),meta,
       msg.calculations > 0 ? div("calculated",icon("Calculator",14),"Расчёт") : null));
@@ -316,7 +319,7 @@ function renderChat() {
   if (state.pending?.chat === chat) transcript.append(div("turn pending",mark(),div("dots"),
     state.pending.stopped ? "Останавливаю…" : "Думаю…"));
   if (chat.private && !chat.messages.length) problem.replaceChildren(
-    h("span","muted","Переписка исчезнет при выходе. Запросы к OpenAI учитываются в бюджете."));
+    h("span","muted","Переписка исчезнет при выходе. Только запросы к OpenAI учитываются в бюджете."));
   resize();
   transcript.scrollTop = transcript.scrollHeight;
 }
@@ -326,7 +329,8 @@ function stop() {
   turn.stopped = true;
   controls();
   renderChat();
-  api("cancel",{request_id:turn.id}).catch(() => toast("Запрос уже отправлен. Ответ будет скрыт."));
+  if (turn.local) toast("Локальная генерация завершится, но ответ будет скрыт.");
+  else api("cancel",{request_id:turn.id}).catch(() => toast("Запрос уже отправлен. Ответ будет скрыт."));
 }
 async function send(mode) {
   if (state.pending) return;
@@ -339,7 +343,10 @@ async function send(mode) {
     toast("Ключ вводится только в настройках.");
     return config();
   }
-  if (state.starting || !state.status.connected || state.unavailable) return config();
+  const local = isLocal();
+  if (state.starting || state.unavailable) return config();
+  if (local && (!state.local.available || !state.local.models.includes(prefs.model))) return config("local");
+  if (!local && !state.status.connected) return config();
   const mismatch = selectionError(state.status);
   if (mismatch) return toast(mismatch);
   const skill = activeSkill();
@@ -353,9 +360,9 @@ async function send(mode) {
   const instructions = skill?.instructions || "";
   const historyToSend = [...userMessages,msg];
   let messages;
-  try { messages = history.context({messages:historyToSend}, instructions); }
+  try { messages = local ? history.localContext({messages:historyToSend},instructions,localContextSize()) : history.context({messages:historyToSend}, instructions); }
   catch(e) { toast(e.message); return; }
-  const turn = {id:crypto.randomUUID(),chat,model:prefs.model,effort:depth()};
+  const turn = {id:crypto.randomUUID(),chat,model:prefs.model,effort:depth(),local,contextTokens:local ? localContextSize() : null};
   state.pending = turn;
   if (!chat.title) chat.title = (field.value.trim() || msg.file?.name || msg.text).replace(/\s+/g," ").slice(0,70);
   if (!retry) {
@@ -373,13 +380,25 @@ async function send(mode) {
   if (messages.length < historyToSend.filter(m => !m.failed || m === msg).length)
     toast("Для этого запроса использована только последняя часть чата.");
   try {
-    const result = await api("chat",{model:turn.model,effort:turn.effort,request_id:turn.id,instructions,messages});
-    const {answer,calculations,model,effort,reason,...status} = result;
-    state.status = status;
+    let answer,calculations=0,model,effort,reason,contextTokens;
+    if (turn.local) {
+      const result = await invoke("chat_ai",{model:turn.model,messages,useKnowledge:false,knowledgeOnly:false,useWeb:false,
+        reasoningMode:reasoningMode(turn.effort),contextTokens:turn.contextTokens});
+      answer = result.message.content;
+      model = result.model;
+      effort = result.reasoning_used ? "high" : "none";
+      reason = "Локальный Qwen · без OpenAI API";
+      contextTokens = result.context_tokens;
+    } else {
+      const result = await api("chat",{model:turn.model,effort:turn.effort,request_id:turn.id,instructions,messages});
+      const {answer:a,calculations:c,model:m,effort:e,reason:r,...status} = result;
+      answer=a; calculations=c; model=m; effort=e; reason=r;
+      state.status = status;
+    }
     if (turn.stopped) throw new Error("Ответ остановлен.");
     delete msg.failed;
     chat.messages = [...historyToSend,{role:"assistant",text:answer,model,effort,reason,
-      auto:turn.model === "auto",calculations}];
+      auto:turn.model === "auto",calculations,contextTokens}];
   } catch(e) {
     const error = turn.stopped ? "Ответ остановлен." : String(e);
     if (retry && previous.role === "assistant") toast(error);
@@ -387,7 +406,7 @@ async function send(mode) {
       msg.error = error;
       chat.messages = historyToSend;
     }
-    try { state.status = await api("status"); } catch { state.unavailable = true; }
+    try { if (turn.local) state.local = await invoke("get_ai_status"); else state.status = await api("status"); } catch { if (!turn.local) state.unavailable = true; }
   } finally {
     state.pending = null;
     persist(chat);
@@ -410,6 +429,7 @@ async function start(retry) {
         await new Promise(resolve => setTimeout(resolve,250));
       }
     }
+    try { state.local = await invoke("get_ai_status"); } catch { state.local = {available:false,models:[]}; }
     const {skills} = await invoke("get_skills");
     state.skills = skills.filter(item => !(item.builtin && item.id === "order-review"))
       .sort((a,b) => Number(a.builtin) - Number(b.builtin));

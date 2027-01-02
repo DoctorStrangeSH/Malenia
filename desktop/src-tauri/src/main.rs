@@ -458,15 +458,17 @@ fn get_ai_status(state: State<'_, AgentState>) -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn chat_ai(state: State<'_, AgentState>, model: String, messages: Value, use_knowledge: Option<bool>, knowledge_only: Option<bool>, use_web: Option<bool>, reasoning_mode: Option<String>) -> Result<Value, String> {
+async fn chat_ai(state: State<'_, AgentState>, model: String, messages: Value, use_knowledge: Option<bool>, knowledge_only: Option<bool>, use_web: Option<bool>, reasoning_mode: Option<String>, context_tokens: Option<u32>) -> Result<Value, String> {
     let token = state.token.lock().map_err(|_| "Состояние агента недоступно".to_string())?
         .clone().ok_or_else(|| "Сначала запустите агента".to_string())?;
     tauri::async_runtime::spawn_blocking(move || {
-        let response = reqwest::blocking::Client::new()
+        let mut payload = serde_json::json!({"model": model, "messages": messages, "use_knowledge": use_knowledge.unwrap_or(true), "knowledge_only": knowledge_only.unwrap_or(false), "use_web": use_web.unwrap_or(false), "reasoning_mode": reasoning_mode.unwrap_or_else(|| "fast".to_string())});
+        if let Some(ctx) = context_tokens { payload["context_tokens"] = serde_json::json!(ctx); }
+        let response = reqwest::blocking::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).build().map_err(|_| "Не удалось создать HTTP-клиент".to_string())?
             .post(format!("http://{API_HOST}:{API_PORT}/v1/ai/chat"))
             .header("Authorization", format!("Bearer {token}"))
-            .json(&serde_json::json!({"model": model, "messages": messages, "use_knowledge": use_knowledge.unwrap_or(true), "knowledge_only": knowledge_only.unwrap_or(false), "use_web": use_web.unwrap_or(false), "reasoning_mode": reasoning_mode.unwrap_or_else(|| "fast".to_string())}))
-            .timeout(Duration::from_secs(120))
+            .json(&payload)
+            .timeout(Duration::from_secs(if context_tokens.is_some() { 330 } else { 200 }))
             .send().map_err(|_| "Модель не ответила. Запрос не повторён автоматически".to_string())?;
         let status = response.status();
         let body = response.json::<Value>().map_err(|_| "Некорректный ответ агента".to_string())?;
@@ -477,6 +479,7 @@ async fn chat_ai(state: State<'_, AgentState>, model: String, messages: Value, u
             if body.get("error").and_then(Value::as_str).map(|e| e.starts_with("web_")).unwrap_or(false) {
                 return Err("Интернет-поиск недоступен или вернул некорректные данные. Проверьте подключение и повторите запрос".into());
             }
+            if body.get("error").and_then(Value::as_str) == Some("chat_context_too_large") { return Err("Текст не помещается в выбранный контекст Qwen. Увеличьте контекст или сократите сообщение.".into()); }
             return Err(format!("Ошибка модели: {}", body.get("error").and_then(Value::as_str).unwrap_or("unavailable")));
         }
         Ok(body)

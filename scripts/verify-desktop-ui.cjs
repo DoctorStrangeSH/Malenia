@@ -15,7 +15,7 @@ fs.mkdirSync(output,{recursive:true});
      try{if((await fetch("http://127.0.0.1:4173")).ok) break;}catch{}
      await new Promise(resolve=>setTimeout(resolve,100));
    }
-   browser=await chromium.launch({headless:true});
+   browser=await chromium.launch({headless:true,...(process.env.MALENIA_CHROMIUM ? {executablePath:process.env.MALENIA_CHROMIUM} : {})});
    const page=await browser.newPage({viewport:{width:1440,height:920}});
    const errors=[];
    page.setDefaultTimeout(7000);
@@ -27,7 +27,10 @@ fs.mkdirSync(output,{recursive:true});
      const status={connected:false,budget:100,spent:0,requests:0,input_tokens:0,output_tokens:0,models,available_models:null};
      const skills=Array.from({length:1000},(_,i)=>({id:"item-"+i,title:"Правило "+i,description:"",
        instructions:"Следуй инструкции "+i,terms:"",builtin:false,status:"approved"}));
-     window.__TAURI_INTERNALS__={invoke:async(cmd,{action,payload}={})=>{
+     window.__TAURI_INTERNALS__={invoke:async(cmd,args={})=>{
+       const {action,payload}=args;
+       if(cmd==="get_ai_status") return {available:true,models:["qwen3:4b"]};
+       if(cmd==="chat_ai") { window.lastLocal=args; return {model:args.model,message:{role:"assistant",content:"Локальный ответ"},context_tokens:args.contextTokens,reasoning_used:false}; }
        if(cmd==="get_skills")return {skills};
        if(cmd!=="openai_action")throw Error("unexpected command "+cmd);
        if(action==="save" || action==="check"){
@@ -67,6 +70,30 @@ fs.mkdirSync(output,{recursive:true});
      await page.setViewportSize({width,height});
      await capture("chat-"+width);
    }
+   // Local Qwen works before a paid key is connected and uses the selected context.
+   await click("Временный чат");
+   await page.locator(".top .model-btn").click();
+   await page.locator('.popup:popover-open [data-model="qwen3:4b"]').click();
+   await byName("Qwen локально").waitFor();
+   await page.setViewportSize({width:850,height:640});
+   await capture("qwen-local");
+   await page.locator(".top .context-btn").click();
+   await page.locator('.popup:popover-open [data-context="32768"]').click();
+   await page.locator("#message").fill("Длинный локальный запрос: "+"a".repeat(9500));
+   await click("Отправить");
+   await page.getByText("Локальный ответ",{exact:true}).waitFor();
+   const local=await page.evaluate(()=>window.lastLocal);
+   assert.equal(local.model,"qwen3:4b");
+   assert.equal(local.contextTokens,32768);
+   assert.ok(local.messages[0].content.length > 9500);
+   assert.equal(local.useWeb,false);
+   assert.equal(await page.evaluate(()=>window.lastMessage),undefined);
+   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem("malenia:preferences")).contexts["qwen3:4b"]),32768);
+   await page.locator(".top .model-btn").click();
+   await page.locator('.popup:popover-open [data-model="auto"]').click();
+   await click("Новый чат");
+   await page.locator(".dialog .danger").click();
+   await page.locator(".chat-title").waitFor({state:"detached"});
    await click("Подключить OpenAI");
    await capture("settings");
    await page.getByLabel("Ключ OpenAI API",{exact:true}).fill("only-a-test-value");
@@ -91,7 +118,7 @@ fs.mkdirSync(output,{recursive:true});
    assert.equal(await page.locator(".top .model-btn").innerText(),"Авто");
    await page.setViewportSize({width:850,height:640});
    await page.locator(".top .model-btn").click();
-   assert.equal(await page.locator(".model-option").count(),7);
+   assert.equal(await page.locator(".model-option").count(),11);
    assert.ok(await page.locator('.popup:popover-open [data-model="gpt-6.1-terra"]').isDisabled());
    await capture("models");
    await page.locator('.popup:popover-open [data-model="gpt-6.2-sol"]').click();
@@ -166,6 +193,6 @@ fs.mkdirSync(output,{recursive:true});
    await page.locator(".dialog .danger").click();
    await page.locator(".chat-title").waitFor({state:"detached"});
    assert.deepEqual(errors,[]);
-   console.log("Agent desktop passed: 3 window sizes, connection, budget, 1000 instructions, file, 6 models, access, routing, reasoning, Markdown safety, history, retry, temporary chat, delete.");
+   console.log("Agent desktop passed: local Qwen 32K without API, 3 window sizes, connection, budget, 1000 instructions, file, 6 models, access, routing, reasoning, Markdown safety, history, retry, temporary chat, delete.");
  } finally { if(browser) await browser.close(); server.kill(); }
 })().catch(error=>{console.error(error);process.exitCode=1;});

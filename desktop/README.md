@@ -1,4 +1,4 @@
-# Malenia Desktop 0.18.0
+# Malenia Desktop 0.18.1
 
 The Tauri 2 shell starts a bundled Python agent on a private loopback channel. The desktop entry uses native DOM modules, bundled Manrope fonts and Lucide icons. Only the OpenAI agent UI is included by Vite. Older React screens are retained for regression checks.
 

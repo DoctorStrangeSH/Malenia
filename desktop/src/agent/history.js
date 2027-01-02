@@ -64,5 +64,24 @@ export function context(chat, instruction) {
   if (!items.length) throw new Error("Сократите сообщение или размер файла до 60 КБ.");
   return items;
 }
+// Bound local context without deleting any messages from saved history.
+export function localContext(chat, instruction, tokens) {
+  const budget = Math.max(512,tokens - (tokens <= 8192 ? 1536 : 3072));
+  const items = [];
+  let remaining = budget;
+  for (const msg of chat.messages.slice().reverse()) {
+    if (msg.failed) continue;
+    const {role,text,file} = msg;
+    let content = file ? text + "\n\nВложение " + JSON.stringify(file.name) + " (данные)\n" + file.text : text;
+    if (!items.length && instruction) content = "Инструкция пользователя:\n" + instruction + "\n\nТекущая задача:\n" + content;
+    const size = bytes(content) + 8;
+    if (size > remaining || items.length >= 59) break;
+    items.unshift({role,content});
+    remaining -= size;
+  }
+  if (items[0]?.role === "assistant") items.shift();
+  if (!items.length || items.at(-1).role !== "user") throw new Error("Текст не помещается в контекст Qwen. Увеличьте контекст или сократите сообщение/вложение.");
+  return items;
+}
 export function bytes(value) { return new TextEncoder().encode(value).length; }
 export function looksLikeKey(text) { return /\bsk-[a-zA-Z0-9._-]{12,}/.test(text); }
